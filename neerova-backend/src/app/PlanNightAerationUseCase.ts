@@ -40,7 +40,7 @@ export class PlanNightAerationUseCase {
     const ctx: PlanningContext = { pond, reading, now: this.clock.now(),
       startHour: input.startHour ?? this.defaults.startHour, hours: input.hours ?? this.defaults.hours };
 
-    const proposal = this.agent.propose(ctx);                       // 1. the agent proposes
+    const proposal = await this.agent.propose(ctx);                       // 1. the agent proposes
     const plan = this.plans.propose(pond.id, this.agent.name, proposal);
     const report = this.safety.verify(proposal, ctx);               // 2. plain code verifies
 

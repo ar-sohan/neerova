@@ -1,11 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 import { NightAerationFacade } from "../../app/NightAerationFacade";
+import { ActivatePlanUseCase } from "../../app/ActivatePlanUseCase";
 import { PlanReader } from "../../planning/PlanRepository";
 import { NotFoundError } from "../../shared/errors";
 import { parsePlanRequest, planResponse } from "../dto/PlanDtos";
 // Week 4: the controller talks to ONE object — the Facade.
 export class PlanController {
-  constructor(private readonly facade: NightAerationFacade, private readonly plans: PlanReader) {}
+  constructor(private readonly facade: NightAerationFacade, private readonly plans: PlanReader, private readonly activation?: ActivatePlanUseCase) {}
+  activate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try { if (!this.activation) throw new NotFoundError("activation not configured"); res.json(await this.activation.execute(req.params.planId)); } catch (err) { next(err); }
+  };
   create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const input = parsePlanRequest(req.body ?? {});

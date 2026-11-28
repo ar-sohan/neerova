@@ -1,5 +1,5 @@
-// Week 5 demo: behavioural patterns (Strategy, Observer, Command, Template Method, State), then Weeks 3-4 recaps.
-import { buildContainer } from "./composition/container";
+// Neerova demo — newest week first, then the earlier weeks' patterns, then the core scenario.
+import { buildContainer, Container } from "./composition/container";
 import { WaterReading } from "./monitoring/WaterReading";
 import { Money } from "./shared/Money";
 import { AerationPlanBuilder } from "./planning/AerationPlanBuilder";
@@ -11,51 +11,77 @@ import { aeratorHours } from "./planning/AerationSlot";
 import { ScheduledFeedingSession } from "./feeding/FeedingSession";
 import { AutoFeeder } from "./feeding/AutoFeeder";
 
-async function demo(): Promise<void> {
-  const { clock, recordReading, planNight, payments, sms, config, pool, facade, sensors, readingCache, agent, analytics, override } = buildContainer();
-  console.log("\n=== Week 5 behavioural patterns ===");
-  await recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, clock.now()));
+const hh = (h: number) => String(h).padStart(2, "0");
+
+async function week6(c: Container): Promise<void> {
+  console.log("\n=== Week 6 — distributed & cloud-native ===");
+  await c.recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, c.clock.now()));
+  let out = await c.planNight.execute({ pondId: "pond_01" });
+  console.log(`cloud planner up   -> proposed by ${out.plan.proposedBy}, ${out.report.verdict}`);
+  c.cloudPlanner.setAvailable(false);
+  for (let i = 0; i < 3; i++) out = await c.planNight.execute({ pondId: "pond_01" });
+  console.log(`cloud planner down -> proposed by ${out.plan.proposedBy}, breaker ${c.plannerBreaker.current} (fails fast, edge-side strategy takes over)`);
+  c.cloudPlanner.setAvailable(true);
+  console.log(`Saga: activate ${out.plan.id} -> ${(await c.activatePlan.execute(out.plan.id)).status}; edge schedule holds ${c.edge.scheduleFor("pond_01")?.slots.length} hours`);
+  const another = await c.planNight.execute({ pondId: "pond_01" });
+  c.edge.setOnline(false);
+  try { await c.activatePlan.execute(another.plan.id); } catch (e) { console.log(`Saga with edge offline -> ${(e as Error).message}`); }
+  console.log(`   plan ${another.plan.id} status after compensation: ${another.plan.status}`);
+  c.edge.setOnline(true);
+}
+
+async function week5(c: Container): Promise<void> {
+  console.log("\n=== Week 5 — behavioural patterns ===");
+  c.cloudPlanner.setAvailable(false); // use the local Strategy agent for this comparison
   for (const s of [new TimerStrategy(), new ThresholdStrategy(new DoForecaster()), new CostMinimisingStrategy()]) {
-    agent.setStrategy(s);
-    const out = await planNight.execute({ pondId: "pond_01" });
-    console.log(`Strategy ${s.name.padEnd(16)} final plan ${aeratorHours(out.report.verdict === "REJECTED" ? [] : out.plan.slots)} aerator-h -> ${out.report.verdict.padEnd(8)} cost ${out.cost?.toString()}`);
+    c.agent.setStrategy(s);
+    const out = await c.planNight.execute({ pondId: "pond_01" });
+    console.log(`Strategy ${s.name.padEnd(16)} final plan ${aeratorHours(out.plan.slots)} aerator-h -> ${out.report.verdict.padEnd(8)} cost ${out.cost?.toString()}`);
   }
-  console.log(`Observer analytics: ${JSON.stringify(analytics.stats())}`);
-  await override.switch("pond_01", 4); await override.switch("pond_01", 1);
-  await override.undoLast();
-  console.log(`Command: after switch 4, switch 1, undo -> running ${override.status("pond_01").running}; audit ${override.audit().length} entries`);
-  const session = new ScheduledFeedingSession(readingCache, new AutoFeeder(), () => 75, 3).run("pond_01");
+  c.cloudPlanner.setAvailable(true);
+  console.log(`Observer analytics: ${JSON.stringify(c.analytics.stats())}`);
+  await c.override.switch("pond_01", 4); await c.override.switch("pond_01", 1); await c.override.undoLast();
+  console.log(`Command: switch 4, switch 1, undo -> running ${c.override.status("pond_01").running}; audit ${c.override.audit().length} entries`);
+  const session = new ScheduledFeedingSession(c.readingCache, new AutoFeeder(), () => 75, 3).run("pond_01");
   console.log(`Template Method feeding session: ${session.dispensedKg} kg (${session.reason})`);
-  console.log("\n=== Week 3 creational patterns ===");
-  console.log(`Singleton: same pool? ${pool === DatabasePool.getInstance()} (max ${pool.stats().max} connections)`);
+}
+
+async function week4(c: Container): Promise<void> {
+  console.log("\n=== Week 4 — structural patterns ===");
+  const probe = c.sensors.readNow("pond_02");
+  console.log(`Adapter: legacy probe -> ${probe.dissolvedOxygenMgL} mg/L at ${probe.temperatureC} °C`);
+  const tonight = await c.facade.planTonight({ pondId: "pond_02", freshReading: true });
+  console.log(`Facade: planTonight(pond_02) -> ${tonight.plan.status} (${tonight.report.verdict})`);
+  if (tonight.plan.status === "APPROVED") console.log("Composite cost breakdown (top levels):\n" + c.facade.costBreakdown(tonight.plan.id).print(1).split("\n").filter((l) => !l.includes("aer_")).slice(0, 6).join("\n"));
+  c.readingCache.latest("pond_02");
+  console.log(`Proxy: reading cache ${JSON.stringify(c.readingCache.stats())}`);
+}
+
+function week3(c: Container): void {
+  console.log("\n=== Week 3 — creational patterns ===");
+  console.log(`Singleton: same pool? ${c.pool === DatabasePool.getInstance()} (max ${c.pool.stats().max} connections)`);
   for (const sp of ["tilapia", "pangasius", "shrimp"]) {
     const f = speciesProfileFactory(sp);
     console.log(`Abstract Factory [${sp}]: min safe DO ${f.createOxygenThresholds().minSafeDoMgL} mg/L, feed ${f.createFeedingPolicy().feedRatePct}% biomass`);
   }
   const manual = new AerationPlanBuilder().forPond("pond_01").proposedBy("farmer").startingAt(18).forHours(12).aerateLastHours(6, 3).build();
-  console.log(`Builder: manual plan ${manual.slots.map((s) => s.aeratorsOn).join("")} (one digit per hour)`);
-  console.log("\n=== Week 4 structural patterns ===");
-  const probe = sensors.readNow("pond_02");
-  console.log(`Adapter: legacy probe -> ${probe.dissolvedOxygenMgL} mg/L at ${probe.temperatureC} °C`);
-  const tonight = await facade.planTonight({ pondId: "pond_02", freshReading: true });
-  console.log(`Facade: planTonight(pond_02) -> ${tonight.plan.status} (${tonight.report.verdict})`);
-  if (tonight.plan.status === "APPROVED") console.log("Composite cost breakdown:\n" + facade.costBreakdown(tonight.plan.id).print(1));
-  readingCache.latest("pond_02"); readingCache.latest("pond_02");
-  console.log(`Proxy: reading cache ${JSON.stringify(readingCache.stats())}`);
+  console.log(`Builder: manual plan ${manual.slots.map((s) => s.aeratorsOn).join("")} (one digit per hour from 18:00)`);
+}
 
-  console.log("\n=== Night plan: propose -> verify -> act ===");
-  await recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, clock.now()));
-  const { plan, report, cost } = await planNight.execute({ pondId: "pond_01" });
+async function core(c: Container): Promise<void> {
+  console.log("\n=== Core scenario — propose -> verify -> act ===");
+  const { plan, report, cost } = await c.planNight.execute({ pondId: "pond_01" });
   console.log(`verdict ${report.verdict}; ${report.findings.join("; ") || "no findings"}`);
-  console.log(`slots: ${plan.slots.map((s) => `${String(s.hour).padStart(2, "0")}h:${s.aeratorsOn}`).join(" ")}`);
+  console.log(`slots: ${plan.slots.map((s) => `${hh(s.hour)}h:${s.aeratorsOn}`).join(" ")}`);
   console.log(`energy ${plan.energyKwh} kWh, cost ${cost?.toString()}`);
+  await c.recordReading.execute(new WaterReading("pond_01", "node_01", 1.6, 31, 7.2, c.clock.now()));
+  console.log(`critical reading -> ${c.sms.outbox[c.sms.outbox.length - 1]?.message}`);
+  const r = await c.payments.chargeSubscription("farm_01", "2026-12", Money.of(c.config.subscriptionFee));
+  console.log(`bKash subscription: ${r.reference}\n`);
+}
 
-  console.log("\n=== Critical reading -> push + SMS ===");
-  await recordReading.execute(new WaterReading("pond_01", "node_01", 1.6, 31, 7.2, clock.now()));
-  console.log(sms.outbox[sms.outbox.length - 1]?.message);
-
-  console.log("\n=== Subscription via bKash ===");
-  const r = await payments.chargeSubscription("farm_01", "2026-12", Money.of(config.subscriptionFee));
-  console.log(`charged: ${r.reference}\n`);
+async function demo(): Promise<void> {
+  const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
+  await week6(c); await week5(c); await week4(c); week3(c); await core(c);
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });

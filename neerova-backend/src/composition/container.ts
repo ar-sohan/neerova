@@ -18,6 +18,14 @@ import { AeratorController } from "../actuation/AeratorController";
 import { CommandInvoker } from "../actuation/Command";
 import { ManualOverrideUseCase } from "../app/ManualOverrideUseCase";
 import { ActuationController } from "../http/controllers/ActuationController";
+import { EventBroker } from "../messaging/EventBroker";
+import { CircuitBreaker } from "../resilience/CircuitBreaker";
+import { RemotePlannerClient } from "../planning/RemotePlannerClient";
+import { ResilientPlanningAgent } from "../planning/ResilientPlanningAgent";
+import { CostMinimisingStrategy } from "../planning/ControlStrategy";
+import { ResilientPaymentGateway } from "../payments/ResilientPaymentGateway";
+import { SimulatedEdgeGateway } from "../edge/EdgeGateway";
+import { ActivatePlanUseCase } from "../app/ActivatePlanUseCase";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -47,13 +55,13 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.5.0-week5";
+export const VERSION = "0.6.0-week6";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; agent: StrategyPlanningAgent; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): Container {
   const config = loadConfig(env);
@@ -91,27 +99,38 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W5 Strategy: the control algorithm is chosen from config and can be swapped at runtime.
   const agent = new StrategyPlanningAgent(controlStrategy(config.controlStrategy, forecaster));
   logger.info("control.strategy", { strategy: agent.name });
+  // W6 Design for failure: the cloud planner is primary; on errors the breaker opens and the local
+  // strategy agent (what the edge box runs) takes over. Either proposal still goes through the safety layer.
+  const cloudPlanner = new RemotePlannerClient(new CostMinimisingStrategy());
+  const plannerBreaker = new CircuitBreaker({ failureThreshold: config.plannerFailureThreshold, cooldownMs: config.plannerCooldownMs }, clock);
+  const resilientPlanner = new ResilientPlanningAgent(cloudPlanner, agent, plannerBreaker, logger);
   // W5 Observer: plan decisions are published; observers alert the farmer and record analytics.
-  const events = new PlanEventPublisher();
+  // W6 Event-driven: plan events travel through a shared broker (Observer -> pub/sub).
+  const broker = new EventBroker(logger);
+  const events = new PlanEventPublisher(broker);
   events.subscribe(new FarmerAlertObserver(alerts));
   const analytics = new PlanAnalyticsObserver();
   events.subscribe(analytics);
-  const planNight = new PlanNightAerationUseCase(ponds, waterQuality, agent, safety,
+  const planNight = new PlanNightAerationUseCase(ponds, waterQuality, resilientPlanner, safety,
     new AerationPlanService(planRepo, clock, ids, logger), tariff, events, clock, logger,
     { startHour: config.nightStartHour, hours: config.nightHours });
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   // W5 Command: manual aerator overrides are undoable, audited commands.
   const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock));
-  const payments = new PaymentService(new BkashGateway(), logger);
+  const payments = new PaymentService(new ResilientPaymentGateway(new BkashGateway(),
+    new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock)), logger);
+  // W6 Saga: activating a plan spans the plan store, the edge box and the farmer notification.
+  const edge = new SimulatedEdgeGateway();
+  const activatePlan = new ActivatePlanUseCase(planRepo, ponds, edge, events, logger);
   const feeding = new FeedingPlanner(ponds, readings);
 
   const app = createApp({ logger, controllers: {
     health: new HealthController(VERSION),
     pond: new PondController(ponds, feeding),
     reading: new ReadingController(recordReading, waterQuality, clock),
-    plan: new PlanController(facade, planRepo),
+    plan: new PlanController(facade, planRepo, activatePlan),
     actuation: new ActuationController(override),
   } });
-  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, agent, analytics, override, payments, push, sms };
+  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
 }

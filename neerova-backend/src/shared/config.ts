@@ -11,6 +11,8 @@ export interface AppConfig {
   maxReadingAgeMin: number;      // sensor-health rule: older readings are not trusted
   subscriptionFee: number;       // monthly Neerova subscription (BDT)
   controlStrategy: string;       // W5 Strategy: timer | threshold | cost-minimising
+  plannerFailureThreshold: number; plannerCooldownMs: number;  // W6 circuit breaker (cloud planner)
+  paymentFailureThreshold: number; paymentCooldownMs: number;  // W6 circuit breaker (bKash)
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -27,6 +29,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxReadingAgeMin: num(env.NEEROVA_MAX_READING_AGE_MIN, 30),
     subscriptionFee: num(env.NEEROVA_SUBSCRIPTION_FEE, 499),
     controlStrategy: env.NEEROVA_CONTROL_STRATEGY ?? "cost-minimising",
+    plannerFailureThreshold: num(env.NEEROVA_PLANNER_CB_THRESHOLD, 3),
+    plannerCooldownMs: num(env.NEEROVA_PLANNER_CB_COOLDOWN_MS, 30000),
+    paymentFailureThreshold: num(env.NEEROVA_PAY_CB_THRESHOLD, 3),
+    paymentCooldownMs: num(env.NEEROVA_PAY_CB_COOLDOWN_MS, 10000),
   };
 }
 function num(value: string | undefined, fallback: number): number {

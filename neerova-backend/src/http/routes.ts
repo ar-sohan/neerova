@@ -16,6 +16,7 @@ export function buildRouter(c: Controllers): Router {
   r.post("/ponds/:pondId/plans", c.plan.create);
   r.get("/plans/:planId", c.plan.get);
   r.get("/plans/:planId/cost-breakdown", c.plan.costBreakdown);
+  r.post("/plans/:planId/activate", c.plan.activate);
   r.get("/ponds/:pondId/aerators", c.actuation.status);
   r.post("/ponds/:pondId/aerators", c.actuation.switch);
   r.post("/actuation/undo", c.actuation.undo);
