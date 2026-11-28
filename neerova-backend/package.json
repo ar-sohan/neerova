@@ -1,13 +1,14 @@
 {
   "name": "neerova-backend",
-  "version": "0.11.0-week11",
-  "description": "Neerova backend. Week 11: ReAct planning agent with tools, memory, step budget and guardrails; autonomy modes; RAG farmer advisor with a supervisor.",
+  "version": "0.13.0-week13",
+  "description": "Neerova backend. Weeks 12-13: consolidation — serverless nightly planning handler, metric-driven canary for planner versions, full C4, ADR log and architecture review.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",
     "start": "npm run build && node dist/src/main.js",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "demo": "npm run build && node dist/src/demo.js"
+    "demo": "npm run build && node dist/src/demo.js",
+    "compare": "npm run build && node dist/src/experiments/compareStrategies.js"
   },
   "devDependencies": {
     "@types/express": "^4.17.25",

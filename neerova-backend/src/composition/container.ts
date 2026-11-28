@@ -68,6 +68,11 @@ import { Agent } from "../ai/Agent";
 import { aquacultureKb } from "../ai/knowledgeBase";
 import { AutonomyMode, parseAutonomy } from "../ai/AutonomyMode";
 import { AdvisorController } from "../http/controllers/AdvisorController";
+import { CanaryRouter } from "../deploy/CanaryRouter";
+import { CanaryPlanningAgent } from "../deploy/CanaryPlanningAgent";
+import { DeployController } from "../http/controllers/DeployController";
+import { ThresholdStrategy } from "../planning/ControlStrategy";
+import { nightlyPlanningHandler, NightlyPlanningEvent, NightlyPlanningResult, Handler } from "../serverless/handlers";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -97,13 +102,13 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.11.0-week11";
+export const VERSION = "0.13.0-week13";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; weatherApi: SimulatedWeatherApi; llmAgent: ReActPlanningAgent; episodes: EpisodicMemory; advisor: Agent; autonomy: { mode: AutonomyMode }; mqtt: TopicBroker; edgeProcessor: EdgeProcessor; pondNodes: Map<string, PondNode>; ingest: TelemetryIngest; ledger: DecisionLedger; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; canary: CanaryRouter; nightlyPlanning: Handler<NightlyPlanningEvent, NightlyPlanningResult>; weatherApi: SimulatedWeatherApi; llmAgent: ReActPlanningAgent; episodes: EpisodicMemory; advisor: Agent; autonomy: { mode: AutonomyMode }; mqtt: TopicBroker; edgeProcessor: EdgeProcessor; pondNodes: Map<string, PondNode>; ingest: TelemetryIngest; ledger: DecisionLedger; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export interface ContainerOptions { otpGenerator?: () => string; }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock(), opts: ContainerOptions = {}): Container {
@@ -153,7 +158,11 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const episodes = new EpisodicMemory();
   const llmAgent = new ReActPlanningAgent(new HeuristicLlm(), (ctx) => planningTools(ctx, { forecaster, tariff, episodes,
     minSafeDo: oxygenFor(ctx.pond.id).minSafeDoMgL, uncertainty: config.forecastUncertainty }), new PlanOutputGuard(), config.agentMaxSteps, logger);
-  const cloudPlanner = new RemotePlannerClient(config.primaryPlanner === "strategy" ? new CostMinimisingStrategy() : llmAgent);
+  // W13 Canary: a candidate planner gets NEEROVA_CANARY_PERCENT of ponds (sticky); auto-rollback on safety metrics.
+  const canary = new CanaryRouter({ percent: config.canaryPercent, minSamples: 10, maxExtraInterventionRate: 0.1 });
+  const candidate = new StrategyPlanningAgent(new ThresholdStrategy(forecaster));
+  const stablePlanner = config.primaryPlanner === "strategy" ? new StrategyPlanningAgent(new CostMinimisingStrategy()) : llmAgent;
+  const cloudPlanner = new RemotePlannerClient(new CanaryPlanningAgent(stablePlanner, candidate, canary));
   const plannerBreaker = new CircuitBreaker({ failureThreshold: config.plannerFailureThreshold, cooldownMs: config.plannerCooldownMs }, clock);
   // W8: + timeout and a bulkhead so a slow LLM cannot exhaust the workers at dusk.
   const resilientPlanner = new ResilientPlanningAgent(cloudPlanner, agent, plannerBreaker, logger,
@@ -167,6 +176,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   events.subscribe(analytics);
   events.subscribe(new MetricsObserver(metrics)); // W9: plan verdicts as metrics
   broker.subscribe<PlanDecidedEvent>(Topics.PlanApproved, (e) => { episodes.record({ pondId: e.pondId, at: clock.now().toISOString(), verdict: e.verdict, aeratorHours: e.aeratorHours }); });
+  for (const t of [Topics.PlanApproved, Topics.PlanRejected]) broker.subscribe<PlanDecidedEvent>(t, (e) => { canary.observe(canary.trackFor(e.pondId), e.verdict); });
   broker.subscribe<PlanDecidedEvent>(Topics.PlanRejected, (e) => { episodes.record({ pondId: e.pondId, at: clock.now().toISOString(), verdict: e.verdict, aeratorHours: 0 }); });
   // W10 Tamper-evident decision log: every plan verdict and activation is hash-chained.
   const ledger = new DecisionLedger(new HashChain(clock));
@@ -220,6 +230,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     auth: new AuthController(otp),
     ledger: new LedgerController(ledger),
     advisor: new AdvisorController(advisor, llmAgent),
+    deploy: new DeployController(canary),
     metrics: new MetricsController(metrics, () => ({ readingCache: readings.stats(), plannerBreaker: plannerBreaker.current, planAnalytics: analytics.stats() })),
     health: new HealthController(VERSION),
     pond: new PondController(ponds, feeding),
@@ -227,5 +238,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     plan: new PlanController(facade, planRepo, activatePlan),
     actuation: new ActuationController(override),
   } });
-  return { llmAgent, episodes, advisor, autonomy, weatherApi, mqtt, edgeProcessor, pondNodes, ingest, ledger, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+  // W13 Serverless: the same Facade, exposed as a stateless scheduled handler (one invocation per farm).
+  const nightlyPlanning = nightlyPlanningHandler(ponds, facade);
+  return { canary, nightlyPlanning, llmAgent, episodes, advisor, autonomy, weatherApi, mqtt, edgeProcessor, pondNodes, ingest, ledger, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
 }

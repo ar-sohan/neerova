@@ -68,3 +68,7 @@ test("POST /advisor answers through the guarded supervisor; GET /agent/trace sho
   const t = await (await fetch(`${base}/agent/trace`)).json();
   assert.ok(t.steps >= 3); assert.ok(t.toolCalls.includes("forecast_do"));
 });
+test("GET/POST /deploy/canary reports and promotes the canary share", async () => {
+  assert.equal((await (await fetch(`${base}/deploy/canary`)).json()).percent, 0);
+  assert.equal((await (await post("/deploy/canary", { percent: 10 })).json()).percent, 10);
+});
