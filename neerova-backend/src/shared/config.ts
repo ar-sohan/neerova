@@ -13,6 +13,9 @@ export interface AppConfig {
   controlStrategy: string;       // W5 Strategy: timer | threshold | cost-minimising
   plannerFailureThreshold: number; plannerCooldownMs: number;  // W6 circuit breaker (cloud planner)
   paymentFailureThreshold: number; paymentCooldownMs: number;  // W6 circuit breaker (bKash)
+  plannerTimeoutMs: number; plannerMaxConcurrent: number;      // W8 timeout + bulkhead (cloud planner)
+  paymentTimeoutMs: number; paymentMaxConcurrent: number;      // W8 timeout + bulkhead (bKash)
+  readingShards: string[];                                     // W8 consistent-hash shards for readings
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -33,6 +36,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     plannerCooldownMs: num(env.NEEROVA_PLANNER_CB_COOLDOWN_MS, 30000),
     paymentFailureThreshold: num(env.NEEROVA_PAY_CB_THRESHOLD, 3),
     paymentCooldownMs: num(env.NEEROVA_PAY_CB_COOLDOWN_MS, 10000),
+    plannerTimeoutMs: num(env.NEEROVA_PLANNER_TIMEOUT_MS, 3000),
+    plannerMaxConcurrent: num(env.NEEROVA_PLANNER_MAX_CONCURRENT, 10),
+    paymentTimeoutMs: num(env.NEEROVA_PAY_TIMEOUT_MS, 2000),
+    paymentMaxConcurrent: num(env.NEEROVA_PAY_MAX_CONCURRENT, 8),
+    readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }
 function num(value: string | undefined, fallback: number): number {
