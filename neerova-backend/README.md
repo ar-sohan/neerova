@@ -1,34 +1,37 @@
-# Neerova Backend — Week 3 (Creational Design Patterns)
+# Neerova Backend — Week 4 (Structural Design Patterns)
 
-`v0.3.0-week3` · branch `feature/week-03-creational-patterns`
+`v0.4.0-week4` · branch `feature/week-04-structural-patterns`
 
-Builds on Weeks 1–2. Week 3 separates **creating** objects from **using** them. Each team member owns one
-creational pattern, exactly as planned in the case study.
+Builds on Weeks 1–3. Week 4 adds the five GoF **structural** patterns as real changes to the codebase —
+all of them favour composition over inheritance.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test       # 38 tests
-npm run demo   # prints each creational pattern, then the night-plan scenario
+npm test       # 49 tests
+npm run demo   # Adapter -> Facade -> Composite cost tree -> Proxy stats
 npm start
 ```
+```bash
+curl -X POST localhost:3000/ponds/pond_02/plans -H 'content-type: application/json' -d '{"freshReading":true}'
+curl localhost:3000/plans/plan_0001/cost-breakdown
+```
+Watch the server log: `reading_cache.miss` (Proxy) and `channel.send` (Decorator) appear in the normal flow.
 
-## Lecture → code map (Week 3)
-| Pattern | Owner | Where | What it does in Neerova |
-|---|---|---|---|
-| **Singleton** | Adnan Akib | `infrastructure/DatabasePool.ts` | One connection pool per process: private constructor, static `getInstance()`. 6 repositories × 20 connections would break the RDS t3.micro limit of ~100; one shared pool of 20 cannot. `resetForTests()` exists because Singletons are global state. |
-| **Factory Method** | Md. Tanzimul Islam | `alerts/AlertChannelFactory.ts` (+ new `VoiceCallChannel`) | Channels are created by kind (`push`/`sms`/`voice`). Adding the voice call needed one class + one `case`; `AlertDispatcher` only changed to ask the factory. |
-| **Abstract Factory** | Anurag Sarkar | `species/SpeciesProfileFactory.ts` | Tilapia / Pangasius / Shrimp factories create a matching **family**: oxygen thresholds + feeding policy. Used by `FeedingPlanner`, `WaterQualityService` and `MinForecastDoRule`, so the three can never disagree about a species. |
-| **Builder** | Md Arif Shahriar | `planning/AerationPlanBuilder.ts` | Fluent `forPond().startingAt().forHours().aerateLastHours().because().build()`; `build()` validates and returns a frozen proposal. `CostMinimisingPlanner` now builds its proposal with it. |
+## Lecture → code map (Week 4)
+| Pattern | Where | What it does in Neerova |
+|---|---|---|
+| **Adapter** | `sensors/LegacyProbeAdapter.ts` (+ `LegacyProbeSdk`, `SensorPort`) | A vendor probe some farms already own reports `"O2%=92.0;T(F)=86.0;PH=7.60"`. The adapter turns it into a `WaterReading` in mg/L and °C (oxygen solubility curve). Changes the interface. |
+| **Facade** | `app/NightAerationFacade.ts` | `planTonight()` = probe → record reading → propose/verify/act; `costBreakdown()` builds the tree. `PlanController` now talks to one object. |
+| **Proxy** | `monitoring/CachingReadingProxy.ts` | Same `ReadingRepository` interface; serves `latest()` from memory (the Redis role, AP data), writes through on `append()`. Controls access. |
+| **Decorator** | `alerts/ChannelDecorators.ts` | `LoggingChannel(RetryingChannel(BanglaPrefixChannel(sms)))` — stackable behaviour, same interface, no subclass explosion. |
+| **Composite** | `energy/CostBreakdown.ts` | Night → peak/off-peak → hour → aerator line items; `amount()` recurses. Exposed at `GET /plans/:id/cost-breakdown`. |
 
-### Decision flowchart applied
-- Exactly one instance needed for a hard resource limit? → **Singleton** (`DatabasePool`) — and only there (ADR-003).
-- One product chosen by kind? → **Factory Method** (alert channel).
-- A family of related products that must match? → **Abstract Factory** (species profile).
-- Many optional parts, multi-step construction? → **Builder** (night plan).
+**Exam tip applied:** the probe wrapper *changes the interface* → Adapter. The reading cache keeps the
+interface and *guards access* → Proxy. The channel wrappers keep the interface and *add behaviour* → Decorator.
 
-## What changed from Week 2
-- `AlertDispatcher` takes an `AlertChannelFactory`; CRITICAL alerts now go to push + SMS + **voice call**.
-- Oxygen thresholds are **per species** (shrimp 4.0, tilapia 3.0, pangasius 2.5 mg/L) instead of one global number.
-- `FeedingPlanner` reads its feed rate and sessions from the species profile.
+## What changed from Week 3
+- `POST /ponds/:id/plans` accepts `{ "freshReading": true }` to probe the pond first (through the Facade).
+- `TariffPolicy` gained `rateFor(hour)` / `isPeak(hour)`; quotes now round per aerator-hour so the quote and the Composite tree always match to the poisha.
+- SMS alerts get a Bangla heading ("নীরোভা সতর্কতা") via a decorator.

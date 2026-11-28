@@ -14,5 +14,6 @@ export function buildRouter(c: Controllers): Router {
   r.get("/ponds/:pondId/readings/latest", c.reading.latest);
   r.post("/ponds/:pondId/plans", c.plan.create);
   r.get("/plans/:planId", c.plan.get);
+  r.get("/plans/:planId/cost-breakdown", c.plan.costBreakdown);
   return r;
 }

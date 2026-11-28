@@ -32,15 +32,21 @@ import { HealthController } from "../http/controllers/HealthController";
 import { PondController } from "../http/controllers/PondController";
 import { ReadingController } from "../http/controllers/ReadingController";
 import { PlanController } from "../http/controllers/PlanController";
-import { seedDemoFarm } from "./seed";
+import { seedDemoFarm, seedProbes, probeForPond } from "./seed";
+import { CachingReadingProxy } from "../monitoring/CachingReadingProxy";
+import { LegacyProbeSdk } from "../sensors/LegacyProbeSdk";
+import { LegacyProbeAdapter } from "../sensors/LegacyProbeAdapter";
+import { SensorPort } from "../sensors/SensorPort";
+import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
+import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.3.0-week3";
+export const VERSION = "0.4.0-week4";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): Container {
   const config = loadConfig(env);
@@ -51,7 +57,11 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const pool = DatabasePool.getInstance({ maxConnections: 20 });
   const ponds = new InMemoryPondRepository();
   seedDemoFarm(ponds);
-  const readings = new InMemoryReadingRepository();
+  // W4 Proxy: latest readings are served from a cache in front of the real store (Redis role).
+  const readings = new CachingReadingProxy(new InMemoryReadingRepository(), logger);
+  // W4 Adapter: the legacy vendor probe is exposed through our SensorPort.
+  const probeSdk = new LegacyProbeSdk(); seedProbes(probeSdk);
+  const sensors: SensorPort = new LegacyProbeAdapter(probeSdk, probeForPond, clock);
   const planRepo = new InMemoryPlanRepository();
 
   // W3 Abstract Factory: every threshold is looked up through the pond's species profile family.
@@ -59,7 +69,11 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const waterQuality = new WaterQualityService(readings, new ReadingValidator(), oxygenFor, logger);
   const push = new PushChannel(), sms = new SmsChannel();
   // W3 Factory Method: channels are created by kind; push/sms instances are injected so demos can inspect them.
-  const alerts = new AlertDispatcher(new DefaultAlertChannelFactory({ push, sms }), logger);
+  const alerts = new AlertDispatcher(new DefaultAlertChannelFactory({
+    // W4 Decorators stack: logging(retrying(channel)); SMS also gets a Bangla heading.
+    push: new LoggingChannel(new RetryingChannel(push), logger),
+    sms: new LoggingChannel(new RetryingChannel(new BanglaPrefixChannel(sms)), logger),
+  }), logger);
   const forecaster = new DoForecaster();
   const safety = new SafetyChecker([
     new AeratorCapacityRule(),
@@ -71,6 +85,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     new AerationPlanService(planRepo, clock, ids, logger), tariff, alerts, clock, logger,
     { startHour: config.nightStartHour, hours: config.nightHours });
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
+  const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   const payments = new PaymentService(new BkashGateway(), logger);
   const feeding = new FeedingPlanner(ponds, readings);
 
@@ -78,7 +93,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     health: new HealthController(VERSION),
     pond: new PondController(ponds, feeding),
     reading: new ReadingController(recordReading, waterQuality, clock),
-    plan: new PlanController(planNight, planRepo),
+    plan: new PlanController(facade, planRepo),
   } });
-  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, payments, push, sms };
+  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, payments, push, sms };
 }

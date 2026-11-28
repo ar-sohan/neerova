@@ -1,9 +1,13 @@
 import { AerationPlan } from "../../planning/AerationPlan";
 import { SafetyReport } from "../../planning/SafetyChecker";
 import { ValidationError } from "../../shared/errors";
-export interface PlanBody { startHour?: unknown; hours?: unknown; }
-export function parsePlanRequest(body: PlanBody): { startHour?: number; hours?: number } {
-  const out: { startHour?: number; hours?: number } = {};
+export interface PlanBody { startHour?: unknown; hours?: unknown; freshReading?: unknown; }
+export function parsePlanRequest(body: PlanBody): { startHour?: number; hours?: number; freshReading?: boolean } {
+  const out: { startHour?: number; hours?: number; freshReading?: boolean } = {};
+  if (body.freshReading !== undefined) {
+    if (typeof body.freshReading !== "boolean") throw new ValidationError("freshReading must be true or false");
+    out.freshReading = body.freshReading;
+  }
   if (body.startHour !== undefined) {
     if (typeof body.startHour !== "number" || !Number.isInteger(body.startHour) || body.startHour < 0 || body.startHour > 23)
       throw new ValidationError("startHour must be an integer 0–23");

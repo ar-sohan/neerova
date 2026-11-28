@@ -1,4 +1,4 @@
-// Week 3 demo: creational patterns in action, then the core scenarios.
+// Week 4 demo: structural patterns (Adapter, Facade, Proxy, Decorator, Composite) + Week 3 recap.
 import { buildContainer } from "./composition/container";
 import { WaterReading } from "./monitoring/WaterReading";
 import { Money } from "./shared/Money";
@@ -7,7 +7,7 @@ import { speciesProfileFactory } from "./species/SpeciesProfileFactory";
 import { DatabasePool } from "./infrastructure/DatabasePool";
 
 async function demo(): Promise<void> {
-  const { clock, recordReading, planNight, payments, sms, config, pool } = buildContainer();
+  const { clock, recordReading, planNight, payments, sms, config, pool, facade, sensors, readingCache } = buildContainer();
   console.log("\n=== Week 3 creational patterns ===");
   console.log(`Singleton: same pool? ${pool === DatabasePool.getInstance()} (max ${pool.stats().max} connections)`);
   for (const sp of ["tilapia", "pangasius", "shrimp"]) {
@@ -16,6 +16,15 @@ async function demo(): Promise<void> {
   }
   const manual = new AerationPlanBuilder().forPond("pond_01").proposedBy("farmer").startingAt(18).forHours(12).aerateLastHours(6, 3).build();
   console.log(`Builder: manual plan ${manual.slots.map((s) => s.aeratorsOn).join("")} (one digit per hour)`);
+  console.log("\n=== Week 4 structural patterns ===");
+  const probe = sensors.readNow("pond_02");
+  console.log(`Adapter: legacy probe -> ${probe.dissolvedOxygenMgL} mg/L at ${probe.temperatureC} °C`);
+  const tonight = await facade.planTonight({ pondId: "pond_02", freshReading: true });
+  console.log(`Facade: planTonight(pond_02) -> ${tonight.plan.status} (${tonight.report.verdict})`);
+  if (tonight.plan.status === "APPROVED") console.log("Composite cost breakdown:\n" + facade.costBreakdown(tonight.plan.id).print(1));
+  readingCache.latest("pond_02"); readingCache.latest("pond_02");
+  console.log(`Proxy: reading cache ${JSON.stringify(readingCache.stats())}`);
+
   console.log("\n=== Night plan: propose -> verify -> act ===");
   await recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, clock.now()));
   const { plan, report, cost } = await planNight.execute({ pondId: "pond_01" });

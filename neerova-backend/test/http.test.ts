@@ -34,3 +34,9 @@ test("unknown pond -> 404; pond with no readings -> 409 on plan", async () => {
   const r = await post("/ponds/pond_02/plans", {});
   assert.equal(r.status, 409); assert.equal((await r.json()).error.code, "UNAVAILABLE");
 });
+test("POST plan with freshReading uses the probe; GET cost-breakdown returns a Composite tree", async () => {
+  const p = await post("/ponds/pond_02/plans", { freshReading: true });
+  assert.equal(p.status, 201); const plan = await p.json();
+  const b = await (await fetch(`${base}/plans/${plan.planId}/cost-breakdown`)).json();
+  assert.equal(b.total.amount, plan.cost.amount); assert.match(b.breakdown[0], /Night plan/);
+});
