@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.3.0-week3",
-  "description": "Neerova backend. Week 3: creational patterns (Singleton pool, Factory Method alert channels, Abstract Factory species profiles, Builder plans).",
+  "version": "0.4.0-week4",
+  "description": "Neerova backend. Week 4: structural patterns (sensor Adapter, planning Facade, reading cache Proxy, channel Decorators, cost Composite).",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

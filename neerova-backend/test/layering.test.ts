@@ -1,7 +1,7 @@
 import { test } from "node:test"; import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs"; import { join } from "node:path";
 // FITNESS FUNCTION (ADR-001): inner layers must never import the presentation layer or Express.
-const inwardLayers = ["src/shared","src/monitoring","src/ponds","src/aeration","src/planning","src/energy","src/feeding","src/alerts","src/payments","src/app","src/species","src/infrastructure"];
+const inwardLayers = ["src/shared","src/monitoring","src/ponds","src/aeration","src/planning","src/energy","src/feeding","src/alerts","src/payments","src/app","src/species","src/infrastructure","src/sensors"];
 function tsFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
