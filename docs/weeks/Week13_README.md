@@ -9,7 +9,8 @@ checkpoint); Week 13 = architecture review (mini-ATAM), serverless and zero-down
 ```bash
 cd neerova-backend
 npm install
-npm test        # 125 tests
+npm test        # 126 tests
+npm run compare # simulated planner comparison used in the architecture review
 npm run demo    # every week's patterns, newest first
 npm start
 curl localhost:3000/deploy/canary
