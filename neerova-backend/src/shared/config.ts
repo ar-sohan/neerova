@@ -16,6 +16,9 @@ export interface AppConfig {
   plannerTimeoutMs: number; plannerMaxConcurrent: number;      // W8 timeout + bulkhead (cloud planner)
   paymentTimeoutMs: number; paymentMaxConcurrent: number;      // W8 timeout + bulkhead (bKash)
   readingShards: string[];                                     // W8 consistent-hash shards for readings
+  weatherTtlMs: number;                                        // W9 cache-aside TTL for weather
+  securityEnabled: boolean; jwtSecret: string;                 // W9 Zero Trust (opt-in: NEEROVA_SECURITY=on)
+  edgeApiKeys: string[]; rateLimitPerMin: number;              // "<key>:<farmId>" entries
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -40,6 +43,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     plannerMaxConcurrent: num(env.NEEROVA_PLANNER_MAX_CONCURRENT, 10),
     paymentTimeoutMs: num(env.NEEROVA_PAY_TIMEOUT_MS, 2000),
     paymentMaxConcurrent: num(env.NEEROVA_PAY_MAX_CONCURRENT, 8),
+    weatherTtlMs: num(env.NEEROVA_WEATHER_TTL_MS, 30 * 60_000),
+    securityEnabled: (env.NEEROVA_SECURITY ?? "off") === "on",
+    jwtSecret: env.NEEROVA_JWT_SECRET ?? "dev-only-secret-change-me-please",
+    edgeApiKeys: (env.NEEROVA_EDGE_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean),
+    rateLimitPerMin: num(env.NEEROVA_RATE_LIMIT_PER_MIN, 120),
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

@@ -29,6 +29,24 @@ import { ActivatePlanUseCase } from "../app/ActivatePlanUseCase";
 import { Bulkhead } from "../resilience/Bulkhead";
 import { ShardedReadingRepository } from "../scaling/ShardedReadingRepository";
 import { ReadingRepository } from "../monitoring/ReadingRepository";
+import { RequestHandler } from "express";
+import { TtlCache } from "../performance/TtlCache";
+import { SimulatedWeatherApi } from "../weather/SimulatedWeatherApi";
+import { CachingWeatherProvider } from "../weather/CachingWeatherProvider";
+import { NightWeather } from "../weather/WeatherPort";
+import { MetricsRegistry } from "../observability/MetricsRegistry";
+import { Tracer } from "../observability/Tracer";
+import { MetricsObserver } from "../observability/MetricsObserver";
+import { JwtService } from "../security/JwtService";
+import { ApiKeyGuard } from "../security/ApiKeyGuard";
+import { RateLimiter } from "../security/RateLimiter";
+import { InMemoryAccountRepository, AccountRepository } from "../accounts/AccountRepository";
+import { OtpService } from "../accounts/OtpService";
+import { authenticate, rateLimit, edgeScope, farmGuard, pondGuard, planGuard } from "../http/middleware/security";
+import { tracing } from "../http/middleware/tracing";
+import { AuthController } from "../http/controllers/AuthController";
+import { MetricsController } from "../http/controllers/MetricsController";
+import { seedAccounts } from "./seed";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -58,21 +76,24 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.8.0-week8";
+export const VERSION = "0.9.0-week9";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; weatherApi: SimulatedWeatherApi; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
-export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): Container {
+export interface ContainerOptions { otpGenerator?: () => string; }
+export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock(), opts: ContainerOptions = {}): Container {
   const config = loadConfig(env);
   const logger: Logger = env.NEEROVA_LOG === "off" ? new NullLogger() : new ConsoleLogger();
   const ids = new SequentialIdGenerator();
 
   // W3 Singleton: the one process-wide pool (repositories will borrow from it once PostgreSQL lands).
   const pool = DatabasePool.getInstance({ maxConnections: 20 });
+  const metrics = new MetricsRegistry(); // W9 observability
+  const tracer = new Tracer(clock);
   const ponds = new InMemoryPondRepository();
   seedDemoFarm(ponds);
   // W4 Proxy: latest readings are served from a cache in front of the real store (Redis role).
@@ -118,9 +139,13 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   events.subscribe(new FarmerAlertObserver(alerts));
   const analytics = new PlanAnalyticsObserver();
   events.subscribe(analytics);
+  events.subscribe(new MetricsObserver(metrics)); // W9: plan verdicts as metrics
+  // W9 Cache-Aside: one weather API call per farm per TTL window, however many ponds plan at dusk.
+  const weatherApi = new SimulatedWeatherApi();
+  const weather = new CachingWeatherProvider(weatherApi, new TtlCache<NightWeather>(config.weatherTtlMs, clock), metrics);
   const planNight = new PlanNightAerationUseCase(ponds, waterQuality, resilientPlanner, safety,
     new AerationPlanService(planRepo, clock, ids, logger), tariff, events, clock, logger,
-    { startHour: config.nightStartHour, hours: config.nightHours });
+    { startHour: config.nightStartHour, hours: config.nightHours }, weather);
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   // W5 Command: manual aerator overrides are undoable, audited commands.
@@ -133,12 +158,24 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const activatePlan = new ActivatePlanUseCase(planRepo, ponds, edge, events, logger);
   const feeding = new FeedingPlanner(ponds, readings);
 
-  const app = createApp({ logger, controllers: {
+  // W9 Zero Trust: OTP login -> 15-minute JWT for people; per-farm API keys for edge boxes.
+  const accounts = new InMemoryAccountRepository(); seedAccounts(accounts);
+  const jwt = new JwtService(config.jwtSecret, clock);
+  if (config.securityEnabled && !env.NEEROVA_JWT_SECRET) logger.warn("security.dev_secret", { hint: "set NEEROVA_JWT_SECRET" });
+  const otp = new OtpService(accounts, new DefaultAlertChannelFactory({ sms }).create("sms"), jwt, clock, opts.otpGenerator);
+  const preRouteMiddleware: RequestHandler[] = config.securityEnabled
+    ? [authenticate(jwt, new ApiKeyGuard(config.edgeApiKeys)), rateLimit(new RateLimiter(config.rateLimitPerMin, config.rateLimitPerMin / 60, clock)), edgeScope()]
+    : [];
+  const guards = config.securityEnabled ? { farmId: farmGuard(), pondId: pondGuard(ponds), planId: planGuard(planRepo, ponds) } : {};
+  logger.info("security.mode", { enabled: config.securityEnabled });
+  const app = createApp({ logger, firstMiddleware: [tracing(tracer, metrics)], preRouteMiddleware, guards, controllers: {
+    auth: new AuthController(otp),
+    metrics: new MetricsController(metrics, () => ({ readingCache: readings.stats(), plannerBreaker: plannerBreaker.current, planAnalytics: analytics.stats() })),
     health: new HealthController(VERSION),
     pond: new PondController(ponds, feeding),
     reading: new ReadingController(recordReading, waterQuality, clock),
     plan: new PlanController(facade, planRepo, activatePlan),
     actuation: new ActuationController(override),
   } });
-  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+  return { weatherApi, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
 }

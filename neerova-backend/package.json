@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.8.0-week8",
-  "description": "Neerova backend. Week 8: NFAs and scalability (bulkhead, timeout, consistent-hash sharding of readings, load balancing, mini-ATAM).",
+  "version": "0.9.0-week9",
+  "description": "Neerova backend. Week 9: TTL cache-aside weather, Zero-Trust security (OTP + JWT, edge API keys, rate limiting, farm-scoped authorisation) and observability.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

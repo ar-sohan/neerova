@@ -1,6 +1,12 @@
 import { PondRepository } from "../ponds/PondRepository";
 import { Pond } from "../ponds/Pond";
 import { LegacyProbeSdk } from "../sensors/LegacyProbeSdk";
+import { AccountRepository } from "../accounts/AccountRepository";
+export function seedAccounts(accounts: AccountRepository): void {
+  accounts.save({ userId: "user_01", phone: "+8801700000001", name: "Rahim (farmer)", role: "farmer", farmId: "farm_01" });
+  accounts.save({ userId: "user_02", phone: "+8801700000002", name: "Karim (farmer)", role: "farmer", farmId: "farm_02" });
+  accounts.save({ userId: "user_09", phone: "+8801900000009", name: "Extension officer", role: "officer" });
+}
 import { DiffusedAirAerator, PaddlewheelAerator, SolarAerator } from "../aeration/Aerator";
 // Demo farm in Mymensingh: two ponds with different equipment.
 // Which legacy probe sits in which pond (used by the Week 4 Adapter).
