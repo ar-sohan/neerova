@@ -6,9 +6,10 @@ import { PlanController } from "./controllers/PlanController";
 import { ActuationController } from "./controllers/ActuationController";
 import { AuthController } from "./controllers/AuthController";
 import { MetricsController } from "./controllers/MetricsController";
+import { LedgerController } from "./controllers/LedgerController";
 import { ParamGuard } from "./middleware/security";
 export interface RouteGuards { farmId?: ParamGuard; pondId?: ParamGuard; planId?: ParamGuard; }
-export interface Controllers { health: HealthController; pond: PondController; reading: ReadingController; plan: PlanController; actuation: ActuationController; auth: AuthController; metrics: MetricsController; }
+export interface Controllers { health: HealthController; pond: PondController; reading: ReadingController; plan: PlanController; actuation: ActuationController; auth: AuthController; metrics: MetricsController; ledger: LedgerController; }
 export function buildRouter(c: Controllers, guards: RouteGuards = {}): Router {
   const r = Router();
   // Week 9: authorisation guards run whenever a route has :farmId / :pondId / :planId.
@@ -32,5 +33,7 @@ export function buildRouter(c: Controllers, guards: RouteGuards = {}): Router {
   r.post("/ponds/:pondId/aerators", c.actuation.switch);
   r.post("/actuation/undo", c.actuation.undo);
   r.get("/actuation/audit", c.actuation.audit);
+  r.get("/ledger/verify", c.ledger.verify);
+  r.get("/ponds/:pondId/decisions", c.ledger.decisions);
   return r;
 }

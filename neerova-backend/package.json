@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.9.0-week9",
-  "description": "Neerova backend. Week 9: TTL cache-aside weather, Zero-Trust security (OTP + JWT, edge API keys, rate limiting, farm-scoped authorisation) and observability.",
+  "version": "0.10.0-week10",
+  "description": "Neerova backend. Week 10: MQTT-style IoT topics, pond-node reflex, edge processing with offline buffering, and a hash-chained decision ledger.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

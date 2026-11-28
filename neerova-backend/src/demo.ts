@@ -16,6 +16,22 @@ import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
 
 const hh = (h: number) => String(h).padStart(2, "0");
 
+async function week10(c: Container): Promise<void> {
+  console.log("\n=== Week 10 — IoT, edge and the decision ledger ===");
+  const node = c.pondNodes.get("pond_01")!; const t0 = Date.parse("2026-12-01T20:00:00Z");
+  [7.0, 6.95, 6.9, 6.4, 5.9, 5.85].forEach((v, i) => node.sample(v, 30, 7.5, t0 + i * 60_000));
+  console.log(`Edge filter: ${c.edgeProcessor.stats.received} samples in, ${c.edgeProcessor.stats.forwarded} forwarded, ${c.edgeProcessor.stats.filtered} dropped by the 0.2 mg/L deadband`);
+  c.edgeProcessor.setOnline(false);
+  node.sample(5.2, 30, 7.5, t0 + 7 * 60_000); node.sample(4.6, 30, 7.5, t0 + 8 * 60_000);
+  console.log(`Cloud link down: ${c.edgeProcessor.bufferedCount()} readings buffered on the edge box`);
+  c.edgeProcessor.setOnline(true); await new Promise((r) => setImmediate(r));
+  console.log(`Reconnected: latest cloud reading ${c.waterQuality.latest("pond_01")?.dissolvedOxygenMgL} mg/L`);
+  node.sample(1.7, 31, 7.4, t0 + 9 * 60_000);
+  console.log(`DO 1.7 mg/L: edge sent ${c.edgeProcessor.stats.localCommands} local command(s); node aerators on = ${node.aeratorsOn}`);
+  await c.facade.planTonight({ pondId: "pond_02", freshReading: true });
+  console.log(`Decision ledger: ${JSON.stringify(c.ledger.verify())}`);
+}
+
 async function week9(c: Container): Promise<void> {
   console.log("\n=== Week 9 — performance, security, observability ===");
   await c.recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, c.clock.now()));
@@ -110,6 +126,6 @@ async function core(c: Container): Promise<void> {
 
 async function demo(): Promise<void> {
   const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });
