@@ -8,3 +8,5 @@ export class ConsoleLogger implements Logger {
     console.log(JSON.stringify({ level, message, ...(meta ?? {}), ts: new Date().toISOString() }));
   }
 }
+// Used when NEEROVA_LOG=off (tests, quiet demos).
+export class NullLogger implements Logger { info(): void {} warn(): void {} error(): void {} }

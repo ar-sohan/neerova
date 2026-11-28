@@ -1,3 +1,4 @@
+import { NotFoundError } from "../shared/errors";
 import { PondRepository } from "../ponds/PondRepository";
 import { ReadingReader } from "../monitoring/ReadingRepository";
 import { FeedRation, FeedScheduler } from "./FeedingRoles";
@@ -7,7 +8,7 @@ export class FeedingPlanner implements FeedScheduler {
   constructor(private readonly ponds: PondRepository, private readonly readings: ReadingReader, private readonly feedRatePct = 3, private readonly lowDoMgL = 4, private readonly criticalDoMgL = 2) {}
   planDailyRation(pondId: string): FeedRation {
     const pond = this.ponds.findById(pondId);
-    if (!pond) throw new Error(`Unknown pond ${pondId}`);
+    if (!pond) throw new NotFoundError(`Unknown pond ${pondId}`);
     const full = Math.round(pond.biomassKg * (this.feedRatePct / 100) * 10) / 10;
     const r = this.readings.latest(pondId);
     if (r && r.dissolvedOxygenMgL < this.criticalDoMgL) return { pondId, totalKg: 0, sessions: 0, reason: "feeding skipped: DO critical" };

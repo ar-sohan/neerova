@@ -22,3 +22,4 @@ Check out any tag to see the project exactly as it was at the end of that week (
 | Week | Topic | Branch | Tag | Notes |
 |---|---|---|---|---|
 | 1 | Architecture foundations: SOLID + quality attributes | `feature/week-01-solid-foundations` | `v0.1.0-week1` | [README](docs/weeks/Week01_README.md) · [Architecture](docs/weeks/Week01_ARCHITECTURE.md) |
+| 2 | Foundational styles: layered + MVC, composition root, C4 L1 | `feature/week-02-layered-mvc` | `v0.2.0-week2` | [README](docs/weeks/Week02_README.md) · [Architecture](docs/weeks/Week02_ARCHITECTURE.md) |

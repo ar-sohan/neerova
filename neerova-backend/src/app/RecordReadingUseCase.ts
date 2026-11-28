@@ -1,3 +1,4 @@
+import { NotFoundError } from "../shared/errors";
 import { WaterQualityService } from "../monitoring/WaterQualityService";
 import { WaterReading, WaterStatus } from "../monitoring/WaterReading";
 import { PondRepository } from "../ponds/PondRepository";
@@ -7,7 +8,7 @@ export class RecordReadingUseCase {
   constructor(private readonly ponds: PondRepository, private readonly waterQuality: WaterQualityService, private readonly alerts: AlertDispatcher) {}
   async execute(reading: WaterReading): Promise<WaterStatus> {
     const pond = this.ponds.findById(reading.pondId);
-    if (!pond) throw new Error(`Unknown pond ${reading.pondId}`);
+    if (!pond) throw new NotFoundError(`Unknown pond ${reading.pondId}`);
     const status = this.waterQuality.record(reading);
     if (status === "CRITICAL")
       await this.alerts.alert("CRITICAL", pond.ownerContact,

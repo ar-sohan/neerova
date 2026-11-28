@@ -1,3 +1,4 @@
+import { ValidationError } from "../shared/errors";
 import { Logger } from "../shared/types";
 import { ReadingRepository } from "./ReadingRepository";
 import { ReadingValidator } from "./ReadingValidator";
@@ -14,7 +15,7 @@ export class WaterQualityService {
   ) {}
   record(reading: WaterReading): WaterStatus {
     const problems = this.validator.problems(reading);
-    if (problems.length) throw new Error(`Rejected reading from ${reading.sensorId}: ${problems.join("; ")}`);
+    if (problems.length) throw new ValidationError(`Rejected reading from ${reading.sensorId}: ${problems.join("; ")}`);
     this.readings.append(reading);
     const status = this.classify(reading);
     this.logger.info("reading.recorded", { pondId: reading.pondId, do: reading.dissolvedOxygenMgL, status });

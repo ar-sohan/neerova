@@ -1,3 +1,4 @@
+import { NotFoundError, UnavailableError } from "../shared/errors";
 import { Clock, Logger } from "../shared/types";
 import { Money } from "../shared/Money";
 import { PondRepository } from "../ponds/PondRepository";
@@ -32,9 +33,9 @@ export class PlanNightAerationUseCase {
 
   async execute(input: PlanNightInput): Promise<PlanNightOutput> {
     const pond = this.ponds.findById(input.pondId);
-    if (!pond) throw new Error(`Unknown pond ${input.pondId}`);
+    if (!pond) throw new NotFoundError(`Unknown pond ${input.pondId}`);
     const reading = this.waterQuality.latest(pond.id);
-    if (!reading) throw new Error(`No water reading yet for pond ${pond.id}`);
+    if (!reading) throw new UnavailableError(`No water reading yet for pond ${pond.id}`);
 
     const ctx: PlanningContext = { pond, reading, now: this.clock.now(),
       startHour: input.startHour ?? this.defaults.startHour, hours: input.hours ?? this.defaults.hours };

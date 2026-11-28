@@ -1,74 +1,50 @@
-# Neerova Backend — Week 1 (Architecture Foundations: SOLID + Quality Attributes)
+# Neerova Backend — Week 2 (Foundational Styles: Layered + MVC)
 
-`v0.1.0-week1` · branch `feature/week-01-solid-foundations`
+`v0.2.0-week2` · branch `feature/week-02-layered-mvc`
 
-Neerova is a safety-verified agentic system for **pond aeration and feeding**. At dusk a Planning Agent
-*proposes* a cheap night aeration plan; a deterministic **safety layer** checks it against a pessimistic
-dissolved-oxygen (DO) forecast and approves, repairs or rejects it; then the farmer is told the plan and
-its electricity cost. This repository grows one lecture at a time, like the course's UniRide project.
+Builds on the Week 1 SOLID core. Week 2 puts a **layered architecture** and an **Express MVC API** in front
+of it, moves all wiring into one **composition root**, and draws the **C4 Level 1** context diagram.
 
-> **Week 1 deliverable:** a runnable, tested domain core where every SOLID principle is visible, organised
-> into modules that map to the quality attributes from the lecture. No database or HTTP yet — storage is
-> in-memory behind interfaces (deliberate; see DIP).
-
-## Quick start
+## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test      # compile + 23 tests (node:test)
-npm start     # three demo scenarios: plan the night, critical reading, bKash subscription
+npm test       # 30 tests, incl. HTTP + layering fitness test
+npm run demo   # scenarios through the composition root
+npm start      # http://localhost:3000
 ```
-Requires Node.js 20+.
-
-## Module structure (SRP at architecture scale)
-```
-src/
-  shared/       Money, Clock, Logger, IdGenerator, config
-  monitoring/   WaterReading, ReadingValidator, ReadingRepository (ISP), WaterQualityService   — Adnan
-  ponds/        Pond, PondRepository                                                            — Anurag
-  aeration/     Aerator hierarchy (LSP) + PowerMetered
-  planning/     PlanningAgent, DoForecaster, SafetyRule (OCP), SafetyChecker, AerationPlan     — Arif
-  energy/       TariffPolicy (OCP): FlatTariff, TimeOfUseTariff
-  feeding/      FeedScheduler / FeedDispenser / FeedReporter (ISP), FeedingPlanner, AutoFeeder — Anurag
-  alerts/       AlertChannel, Push/Sms, AlertDispatcher                                         — Tanzimul
-  payments/     PaymentGateway (DIP), bKash / Nagad, PaymentService                             — Tanzimul
-  app/          PlanNightAerationUseCase, RecordReadingUseCase
-  main.ts       composition root — the only place that names concrete classes
+```bash
+curl localhost:3000/health
+curl -X POST localhost:3000/ponds/pond_01/readings -H 'content-type: application/json' \
+  -d '{"sensorId":"node_01","dissolvedOxygenMgL":7,"temperatureC":30,"ph":7.5}'
+curl -X POST localhost:3000/ponds/pond_01/plans -H 'content-type: application/json' -d '{}'
+curl localhost:3000/ponds/pond_01/feeding/ration
 ```
 
-## Lecture → code map
-| Week 1 topic | Where to see it |
+## API (v0.2)
+| Method | Path | Controller → application layer |
+|---|---|---|
+| GET | `/health` | HealthController |
+| GET | `/farms/:farmId/ponds` | PondController → PondRepository |
+| GET | `/ponds/:pondId` | PondController |
+| GET | `/ponds/:pondId/feeding/ration` | PondController → `FeedScheduler` (ISP) |
+| POST | `/ponds/:pondId/readings` | ReadingController → RecordReadingUseCase |
+| GET | `/ponds/:pondId/readings/latest` | ReadingController → WaterQualityService |
+| POST | `/ponds/:pondId/plans` | PlanController → PlanNightAerationUseCase |
+| GET | `/plans/:planId` | PlanController → PlanReader |
+
+## Lecture → code map (Week 2)
+| Topic | Where |
 |---|---|
-| **S** — Single Responsibility | `WaterReading` (data) vs `ReadingValidator` (plausibility) vs `WaterQualityService` (classification) vs `AlertDispatcher` (who gets told) |
-| **O** — Open/Closed | `planning/SafetyRule.ts` + `rules.ts` — `SafetyChecker` never changes when a rule is added; `energy/TariffPolicy.ts` (Flat → Time-of-use) |
-| **L** — Liskov Substitution | `aeration/Aerator.ts` — paddlewheel, diffused-air and solar aerators are interchangeable; the solar unit has no current clamp, so it does **not** implement `PowerMetered` instead of throwing |
-| **I** — Interface Segregation | `ReadingReader`/`ReadingWriter`, `PlanReader`/`PlanWriter`, and feeding roles `FeedScheduler`/`FeedDispenser`/`FeedReporter` |
-| **D** — Dependency Inversion | `PaymentGateway`, `PlanningAgent`, `TariffPolicy`, `AlertChannel`, repositories — all injected through constructors; `main.ts` wires them |
-| Quality attributes | `ARCHITECTURE.md` — reliability (Money, idempotency keys, fail-safe rule), safety, performance, availability, security, maintainability |
-| 4+1 views, CAP | `ARCHITECTURE.md` (ADR-000 polyglot persistence) |
+| **N-tier layering** | `http/` (presentation) → `app/` (application) → domain modules → in-memory infrastructure |
+| **MVC** | Model = domain modules; Controller = `http/controllers/*` (thin: parse → delegate → serialise); View = JSON from `http/dto/*` |
+| **No fat controllers** | Controllers contain no rules; `PlanController` only calls `PlanNightAerationUseCase.execute()` |
+| **Composition root** | `composition/container.ts` — the only file naming concretes; `main.ts` just starts the server |
+| **Layer rule enforced** | `test/layering.test.ts` fails the build if a domain/app file imports `http/` or `express` |
+| **Domain errors → HTTP** | `shared/errors.ts` (`ValidationError` 400, `NotFoundError` 404, `UnavailableError` 409) mapped once in `errorHandler` |
+| **C4 L1** | `ARCHITECTURE.md` |
 
-## The central scenario: propose → verify → act
-1. `CostMinimisingPlanner` proposes: run half the aerators only in the 4 hours before dawn (cheap).
-2. `SafetyChecker` runs the rules: capacity → sensor health → pessimistic DO forecast ≥ 3 mg/L every hour.
-   The DO rule *repairs* the plan by switching on aerators just before the first predicted violation.
-3. Approved → priced by the tariff → farmer notified (push). No safe plan → REJECTED → CRITICAL alert by
-   push **and** SMS: "run all aerators now, stop feeding".
-
-## Team ownership (from the case study)
-| Member | Module | Principle | Pattern (later weeks) |
-|---|---|---|---|
-| 23-50159-1 Md Arif Shahriar | planning + safety | OCP (`SafetyRule`) | Builder (`AerationPlanBuilder`, W3) |
-| 23-53147-3 Md. Tanzimul Islam | alerts, accounts, bKash | DIP (`PaymentGateway`) | Factory Method (alert channels, W3) |
-| 23-53177-3 Adnan Akib | water-quality monitoring | SRP (readings) | Singleton (`DatabasePool`, W3) |
-| 23-55049-3 Anurag Sarkar | feeding + farm management | ISP (feeding roles) | Abstract Factory (species profiles, W3) |
-
-## Roadmap
-| Week | Adds |
-|---|---|
-| 2 | Layered architecture + Express MVC API, composition root `container.ts`, C4 L1 |
-| 3–5 | Creational, structural and behavioural GoF patterns |
-| 6 | Event broker, circuit breaker, activation saga |
-| 8–9 | Scaling, resilience, caching, Zero-Trust, observability |
-| 10 | MQTT topics, edge processing + reflex, hash-chained decision log |
-| 11 | Agentic AI: tools, memory, RAG advisor, guardrails |
-| 12–13 | C4 L1–L3, ADR log, architecture review, serverless + canary |
+## What changed from Week 1
+- Plain `Error`s in services and use cases became typed `AppError`s (no Express import needed).
+- The demo moved from `main.ts` to `demo.ts`; `main.ts` now starts the HTTP server.
+- New: `NullLogger` (set `NEEROVA_LOG=off`) for quiet tests.
