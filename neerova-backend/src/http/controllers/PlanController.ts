@@ -7,6 +7,13 @@ import { parsePlanRequest, planResponse } from "../dto/PlanDtos";
 // Week 4: the controller talks to ONE object — the Facade.
 export class PlanController {
   constructor(private readonly facade: NightAerationFacade, private readonly plans: PlanReader, private readonly activation?: ActivatePlanUseCase) {}
+  confirm = (req: Request, res: Response, next: NextFunction): void => {
+    try {
+      if (!this.activation) throw new NotFoundError("activation not configured");
+      const who = (res.locals.principal as { sub?: string } | undefined)?.sub ?? (typeof req.body?.by === "string" ? req.body.by : "farmer");
+      res.json(this.activation.confirm(req.params.planId, who));
+    } catch (err) { next(err); }
+  };
   activate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try { if (!this.activation) throw new NotFoundError("activation not configured"); res.json(await this.activation.execute(req.params.planId)); } catch (err) { next(err); }
   };

@@ -61,3 +61,10 @@ test("GET /ledger/verify and /ponds/:id/decisions expose the hash-chained log", 
   assert.equal(v.valid, true); assert.ok(v.height > 1);
   assert.ok((await (await fetch(`${base}/ponds/pond_01/decisions`)).json()).count >= 1);
 });
+test("POST /advisor answers through the guarded supervisor; GET /agent/trace shows the ReAct steps", async () => {
+  const a = await (await post("/advisor", { question: "My fish are gasping, oxygen is low" })).json();
+  assert.equal(a.agent, "guarded(supervisor)"); assert.match(a.answer, /aerator/);
+  assert.equal((await post("/advisor", {})).status, 400);
+  const t = await (await fetch(`${base}/agent/trace`)).json();
+  assert.ok(t.steps >= 3); assert.ok(t.toolCalls.includes("forecast_do"));
+});

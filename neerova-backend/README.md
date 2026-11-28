@@ -1,34 +1,42 @@
-# Neerova Backend — Week 10 (Decentralised Architectures & IoT)
+# Neerova Backend — Week 11 (Agentic AI & AI Pipelines)
 
-`v0.10.0-week10` · branch `feature/week-10-iot-decentralised`
+`v0.11.0-week11` · branch `feature/week-11-agentic-ai`
 
-Builds on Weeks 1–9. Week 10 models the **device → edge → cloud** path with the shared MQTT topic
-contract, completes the three-tier fallback (cloud → edge → pond-node reflex), and adds a tamper-evident
-decision log — with an honest look at whether Neerova needs a blockchain.
+Builds on Weeks 1–10. Week 11 replaces the cloud planner's fixed strategy with a real **agent loop**
+(perceive → reason → act through tools) and adds a **RAG farmer advisor** — both wrapped in guardrails.
+This is the heart of Neerova's research claim: *the agent proposes, deterministic code verifies.*
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test        # 105 tests
-npm run demo    # edge filtering, offline buffering, local reaction, ledger — then Weeks 3–9
-npm start
-curl localhost:3000/ledger/verify
-curl localhost:3000/ponds/pond_01/decisions
+npm test          # 117 tests
+npm run demo      # agent trace, SUPERVISED confirmation, advisor Q&A — then Weeks 3–10
+NEEROVA_AUTONOMY=SUPERVISED npm start
+```
+```bash
+curl -X POST localhost:3000/ponds/pond_01/readings -H 'content-type: application/json' -d '{"dissolvedOxygenMgL":7,"temperatureC":30,"ph":7.5}'
+curl -X POST localhost:3000/ponds/pond_01/plans -H 'content-type: application/json' -d '{}'
+curl localhost:3000/agent/trace
+curl -X POST localhost:3000/plans/plan_0001/confirm
+curl -X POST localhost:3000/plans/plan_0001/activate
+curl -X POST localhost:3000/advisor -H 'content-type: application/json' -d '{"question":"My fish are gasping, oxygen is low"}'
 ```
 
-## Lecture → code map (Week 10)
+## Lecture → code map (Week 11)
 | Topic | Where | Neerova use |
 |---|---|---|
-| **MQTT pub/sub** | `iot/TopicBroker.ts`, `iot/MqttTopics.ts` | Topics `farm/{farmId}/pond/{pondId}/telemetry|cmd|state|alert`, `+`/`#` wildcards. QoS: telemetry 0, alert/state 1, cmd 2 (+ `commandId`). |
-| **Device tier** | `iot/PondNode.ts` | ESP32 simulator. **Reflex** (no network): DO < 2.5 → all aerators on; dead probe → night timer. Idempotent command handling. |
-| **Edge tier** | `iot/EdgeProcessor.ts` | Raspberry Pi: (1) local command within ms on critical DO, (2) 0.2 mg/L deadband + 10-min heartbeat to save 3G data, (3) offline buffer, flush on reconnect. |
-| **Cloud tier** | `iot/TelemetryIngest.ts` | Wire format → `WaterReading` → `RecordReadingUseCase` (validation, alerts). Dead-probe samples are logged, never stored as fake values. |
-| **Blockchain ideas** | `ledger/HashChain.ts`, `ledger/DecisionLedger.ts` | Every plan verdict, activation and manual override is hash-chained; editing any past entry is detected (`firstInvalid`). `GET /ledger/verify`, `GET /ponds/:id/decisions`. |
+| **Request–response → agentic** | `ai/ReActPlanningAgent.ts` | Implements the same `PlanningAgent` interface as Week 1's planner; the rest of the system did not change. |
+| **ReAct loop** | `ai/ReActPlanningAgent.ts`, `ai/LlmClient.ts` | Thought → `Action: tool[input]` → Observation → … → `Final Answer: {"slots":[…]}`. `HeuristicLlm` is a deterministic stand-in that speaks the protocol; a hosted LLM plugs into `LlmClient`. |
+| **Tools (least privilege)** | `ai/Tool.ts`, `ai/planningTools.ts` | `recall_episodes`, `get_conditions`, `forecast_do` (what-if), `quote_cost`. **No actuation tool exists**; an attempt to call one fails (`Unknown tool`). |
+| **Memory** | `ai/Memory.ts` | Episodic: past nights per pond (fed by plan events) — after repaired nights the agent starts aeration earlier. Short-term: advisor conversation window per session. |
+| **Guardrails** | `ai/Guardrails.ts` | Step budget (8), `PlanOutputGuard` (JSON shape/ranges), the SafetyChecker (final, physics-based), advisor `InputGuard` (prompt injection, card/NID numbers) and `OutputGuard` (credentials, chemical dosing). |
+| **Human-in-the-loop** | `ai/AutonomyMode.ts`, `ActivatePlanUseCase` | `SHADOW` (record only), `SUPERVISED` (farmer confirms via `POST /plans/:id/confirm`), `AUTONOMOUS`. Switchable at runtime. |
+| **RAG** | `ai/Rag.ts`, `ai/knowledgeBase.ts`, `ai/AdvisorAgent.ts` | Retrieve → ground → cite sources; escalate to the extension officer when nothing relevant is found. |
+| **Multi-agent (orchestrator–worker)** | `ai/Supervisor.ts` | Routes to water-quality, feeding or account specialists; general fallback. |
+| **Tracing** | `GET /agent/trace` | Full Thought/Action/Observation transcript of the last planning run. |
 
-## Fallback tiers, now complete
-| Tier | Where it runs | Needs | Behaviour |
-|---|---|---|---|
-| 1 Cloud | AWS | internet | LLM/cloud planner proposes; safety layer verifies (W1, W6) |
-| 2 Edge | Raspberry Pi | farm LAN | local strategy planner (W6), local critical-DO command (W10), stored schedule (ADR-008) |
-| 3 Pond node | ESP32 | nothing | reflex on low DO, timer when the probe is dead (W10) |
+## Failure handling, end to end
+LLM loops → step budget → `StepBudgetExceeded` → `ResilientPlanningAgent` falls back to the local strategy
+→ SafetyChecker still verifies. Malformed answer → `GuardrailViolation` → same fallback. LLM API down →
+circuit breaker (W6) → same fallback. In every case the farmer still gets a verified plan.
