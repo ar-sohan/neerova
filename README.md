@@ -6,3 +6,19 @@ CSC 4273 — Software Architecture & Design Patterns (AIUB), Summer 2025-26 runn
 
 This repository grows one lecture at a time, the same way the course's UniRide reference project does.
 Each week is built on its own feature branch, merged into `main`, and tagged.
+
+## How to run
+```bash
+cd neerova-backend
+npm install
+npm test
+npm start
+```
+
+## Weekly build log
+Each week is developed on a feature branch, merged into `main` with a merge commit, and tagged.
+Check out any tag to see the project exactly as it was at the end of that week (`git checkout v0.1.0-week1`).
+
+| Week | Topic | Branch | Tag | Notes |
+|---|---|---|---|---|
+| 1 | Architecture foundations: SOLID + quality attributes | `feature/week-01-solid-foundations` | `v0.1.0-week1` | [README](docs/weeks/Week01_README.md) · [Architecture](docs/weeks/Week01_ARCHITECTURE.md) |
