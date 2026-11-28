@@ -1,0 +1,35 @@
+# Neerova — Architecture Decision Log
+
+Format: Nygard (2011) — Title · Status · Context · Decision ("We will…") · Alternatives (and why rejected) ·
+Consequences (+ and −). ADRs are **immutable**: a changed decision gets a new ADR that supersedes the old
+one. Statuses used: Proposed · Accepted · Deprecated · Superseded.
+
+| ADR | Title | Status | Week |
+|---|---|---|---|
+| [ADR-000](adr/ADR-000-polyglot-persistence-by-cap-class.md) | Polyglot persistence by CAP class | Accepted | W1 |
+| [ADR-001](adr/ADR-001-layered-architecture-dependencies-point-downward-only.md) | Layered architecture; dependencies point downward only | Accepted | W2 |
+| [ADR-002](adr/ADR-002-start-as-a-modular-monolith.md) | Start as a modular monolith | Accepted | W2 |
+| [ADR-003](adr/ADR-003-singleton-only-for-the-connection-pool-di-scoped-single-inst.md) | Singleton only for the connection pool; DI-scoped single instances elsewhere | Accepted | W3 |
+| [ADR-004](adr/ADR-004-species-profile-as-an-abstract-factory.md) | Species profile as an Abstract Factory | Accepted | W3 |
+| [ADR-005](adr/ADR-005-wrappers-preserve-the-wrapped-interface.md) | Wrappers preserve the wrapped interface | Accepted | W4 |
+| [ADR-006](adr/ADR-006-replace-conditionals-with-delegated-behaviour.md) | Replace conditionals with delegated behaviour | Accepted | W5 |
+| [ADR-007](adr/ADR-007-distributed-patterns-inside-the-modular-monolith-defer-extra.md) | Distributed patterns inside the modular monolith; defer extraction | Accepted | W6 |
+| [ADR-008](adr/ADR-008-edge-first-authority-the-edge-decides-the-cloud-advises.md) | Edge-first authority: the edge decides, the cloud advises | Accepted | W6 |
+| [ADR-009](adr/ADR-009-stateless-scale-out-with-per-dependency-resilience.md) | Stateless scale-out with per-dependency resilience | Accepted | W8 |
+| [ADR-010](adr/ADR-010-cache-aside-with-ttl-for-third-party-reference-data.md) | Cache-aside with TTL for third-party reference data | Accepted | W9 |
+| [ADR-011](adr/ADR-011-zero-trust-otp-short-lived-jwt-for-people-per-farm-api-keys-.md) | Zero-Trust: OTP + short-lived JWT for people, per-farm API keys for edge boxes | Accepted | W9 |
+| [ADR-012](adr/ADR-012-logs-metrics-and-traces-correlated-by-traceid.md) | Logs, metrics and traces correlated by traceId | Accepted | W9 |
+| [ADR-013](adr/ADR-013-hash-chained-decision-log-instead-of-a-blockchain.md) | Hash-chained decision log instead of a blockchain | Accepted | W10 |
+| [ADR-014](adr/ADR-014-shared-mqtt-contract-with-qos-by-message-type.md) | Shared MQTT contract with QoS by message type | Accepted | W10 |
+| [ADR-015](adr/ADR-015-propose-verify-act-the-llm-agent-never-actuates.md) | Propose–verify–act: the LLM agent never actuates | Accepted | W11 |
+| [ADR-016](adr/ADR-016-autonomy-modes-for-human-in-the-loop-rollout.md) | Autonomy modes for human-in-the-loop rollout | Accepted | W11 |
+| [ADR-017](adr/ADR-017-rag-advisor-with-orchestrator-worker-routing-and-guardrails.md) | RAG advisor with orchestrator–worker routing and guardrails | Accepted | W11 |
+| [ADR-018](adr/ADR-018-serverless-only-for-bursty-stateless-jobs.md) | Serverless only for bursty, stateless jobs | Accepted | W13 |
+| [ADR-019](adr/ADR-019-metric-driven-canary-for-planner-versions-blue-green-for-the.md) | Metric-driven canary for planner versions; blue-green for the API | Accepted | W13 |
+
+## Open / proposed (next ADRs)
+| ADR | Title | Status |
+|---|---|---|
+| ADR-020 | PostgreSQL + TimescaleDB adapters for plans and reading history | Proposed |
+| ADR-021 | Extract the Planning service (first extraction per ADR-002) | Proposed |
+| ADR-022 | Embeddings + pgvector for advisor retrieval | Proposed |

@@ -22,6 +22,7 @@ export interface AppConfig {
   edgeDeadbandMgL: number; edgeHeartbeatMs: number;            // W10 edge filtering
   primaryPlanner: string; agentMaxSteps: number;               // W11: "llm-agent" | "strategy"
   autonomyMode: string;                                        // W11: SHADOW | SUPERVISED | AUTONOMOUS
+  canaryPercent: number;                                       // W13: share of ponds on the candidate planner
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -56,6 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     primaryPlanner: env.NEEROVA_PRIMARY_PLANNER ?? "llm-agent",
     agentMaxSteps: num(env.NEEROVA_AGENT_MAX_STEPS, 8),
     autonomyMode: env.NEEROVA_AUTONOMY ?? "AUTONOMOUS",
+    canaryPercent: num(env.NEEROVA_CANARY_PERCENT, 0),
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

@@ -16,6 +16,17 @@ import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
 
 const hh = (h: number) => String(h).padStart(2, "0");
 
+async function week13(c: Container): Promise<void> {
+  console.log("\n=== Weeks 12-13 — serverless and canary release ===");
+  const r = await c.nightlyPlanning({ farmId: "farm_01" });
+  console.log(`Serverless nightly handler(farm_01): ${r.planned.map((p) => `${p.pondId}=${p.status}/${p.verdict}`).join(", ")}; failed ${r.failed.length}`);
+  c.canary.promote(50);
+  const share = Array.from({ length: 200 }, (_, i) => c.canary.trackFor(`pond_${i}`)).filter((t) => t === "canary").length;
+  console.log(`Canary at ${c.canary.canaryPercent}%: ${share}/200 ponds on the candidate planner (sticky per pond)`);
+  for (let i = 0; i < 12; i++) { c.canary.observe("stable", "APPROVED"); c.canary.observe("canary", i % 3 === 0 ? "APPROVED" : "REPAIRED"); }
+  console.log(`Safety interventions: stable ${c.canary.rates().stable.toFixed(2)}, canary ${c.canary.rates().canary.toFixed(2)} -> rolled back: ${c.canary.rolledBack}, now ${c.canary.canaryPercent}%`);
+}
+
 async function week11(c: Container): Promise<void> {
   console.log("\n=== Week 11 — agentic AI ===");
   await c.recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, c.clock.now()));
@@ -143,6 +154,6 @@ async function core(c: Container): Promise<void> {
 
 async function demo(): Promise<void> {
   const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await week13(c); await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });
