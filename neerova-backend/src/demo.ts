@@ -1,10 +1,21 @@
-// Week 2 demo: the same scenarios as Week 1, now driven through the composition root.
+// Week 3 demo: creational patterns in action, then the core scenarios.
 import { buildContainer } from "./composition/container";
 import { WaterReading } from "./monitoring/WaterReading";
 import { Money } from "./shared/Money";
+import { AerationPlanBuilder } from "./planning/AerationPlanBuilder";
+import { speciesProfileFactory } from "./species/SpeciesProfileFactory";
+import { DatabasePool } from "./infrastructure/DatabasePool";
 
 async function demo(): Promise<void> {
-  const { clock, recordReading, planNight, payments, sms, config } = buildContainer();
+  const { clock, recordReading, planNight, payments, sms, config, pool } = buildContainer();
+  console.log("\n=== Week 3 creational patterns ===");
+  console.log(`Singleton: same pool? ${pool === DatabasePool.getInstance()} (max ${pool.stats().max} connections)`);
+  for (const sp of ["tilapia", "pangasius", "shrimp"]) {
+    const f = speciesProfileFactory(sp);
+    console.log(`Abstract Factory [${sp}]: min safe DO ${f.createOxygenThresholds().minSafeDoMgL} mg/L, feed ${f.createFeedingPolicy().feedRatePct}% biomass`);
+  }
+  const manual = new AerationPlanBuilder().forPond("pond_01").proposedBy("farmer").startingAt(18).forHours(12).aerateLastHours(6, 3).build();
+  console.log(`Builder: manual plan ${manual.slots.map((s) => s.aeratorsOn).join("")} (one digit per hour)`);
   console.log("\n=== Night plan: propose -> verify -> act ===");
   await recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, clock.now()));
   const { plan, report, cost } = await planNight.execute({ pondId: "pond_01" });

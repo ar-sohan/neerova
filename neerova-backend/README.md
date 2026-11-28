@@ -1,50 +1,34 @@
-# Neerova Backend — Week 2 (Foundational Styles: Layered + MVC)
+# Neerova Backend — Week 3 (Creational Design Patterns)
 
-`v0.2.0-week2` · branch `feature/week-02-layered-mvc`
+`v0.3.0-week3` · branch `feature/week-03-creational-patterns`
 
-Builds on the Week 1 SOLID core. Week 2 puts a **layered architecture** and an **Express MVC API** in front
-of it, moves all wiring into one **composition root**, and draws the **C4 Level 1** context diagram.
+Builds on Weeks 1–2. Week 3 separates **creating** objects from **using** them. Each team member owns one
+creational pattern, exactly as planned in the case study.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test       # 30 tests, incl. HTTP + layering fitness test
-npm run demo   # scenarios through the composition root
-npm start      # http://localhost:3000
-```
-```bash
-curl localhost:3000/health
-curl -X POST localhost:3000/ponds/pond_01/readings -H 'content-type: application/json' \
-  -d '{"sensorId":"node_01","dissolvedOxygenMgL":7,"temperatureC":30,"ph":7.5}'
-curl -X POST localhost:3000/ponds/pond_01/plans -H 'content-type: application/json' -d '{}'
-curl localhost:3000/ponds/pond_01/feeding/ration
+npm test       # 38 tests
+npm run demo   # prints each creational pattern, then the night-plan scenario
+npm start
 ```
 
-## API (v0.2)
-| Method | Path | Controller → application layer |
-|---|---|---|
-| GET | `/health` | HealthController |
-| GET | `/farms/:farmId/ponds` | PondController → PondRepository |
-| GET | `/ponds/:pondId` | PondController |
-| GET | `/ponds/:pondId/feeding/ration` | PondController → `FeedScheduler` (ISP) |
-| POST | `/ponds/:pondId/readings` | ReadingController → RecordReadingUseCase |
-| GET | `/ponds/:pondId/readings/latest` | ReadingController → WaterQualityService |
-| POST | `/ponds/:pondId/plans` | PlanController → PlanNightAerationUseCase |
-| GET | `/plans/:planId` | PlanController → PlanReader |
+## Lecture → code map (Week 3)
+| Pattern | Owner | Where | What it does in Neerova |
+|---|---|---|---|
+| **Singleton** | Adnan Akib | `infrastructure/DatabasePool.ts` | One connection pool per process: private constructor, static `getInstance()`. 6 repositories × 20 connections would break the RDS t3.micro limit of ~100; one shared pool of 20 cannot. `resetForTests()` exists because Singletons are global state. |
+| **Factory Method** | Md. Tanzimul Islam | `alerts/AlertChannelFactory.ts` (+ new `VoiceCallChannel`) | Channels are created by kind (`push`/`sms`/`voice`). Adding the voice call needed one class + one `case`; `AlertDispatcher` only changed to ask the factory. |
+| **Abstract Factory** | Anurag Sarkar | `species/SpeciesProfileFactory.ts` | Tilapia / Pangasius / Shrimp factories create a matching **family**: oxygen thresholds + feeding policy. Used by `FeedingPlanner`, `WaterQualityService` and `MinForecastDoRule`, so the three can never disagree about a species. |
+| **Builder** | Md Arif Shahriar | `planning/AerationPlanBuilder.ts` | Fluent `forPond().startingAt().forHours().aerateLastHours().because().build()`; `build()` validates and returns a frozen proposal. `CostMinimisingPlanner` now builds its proposal with it. |
 
-## Lecture → code map (Week 2)
-| Topic | Where |
-|---|---|
-| **N-tier layering** | `http/` (presentation) → `app/` (application) → domain modules → in-memory infrastructure |
-| **MVC** | Model = domain modules; Controller = `http/controllers/*` (thin: parse → delegate → serialise); View = JSON from `http/dto/*` |
-| **No fat controllers** | Controllers contain no rules; `PlanController` only calls `PlanNightAerationUseCase.execute()` |
-| **Composition root** | `composition/container.ts` — the only file naming concretes; `main.ts` just starts the server |
-| **Layer rule enforced** | `test/layering.test.ts` fails the build if a domain/app file imports `http/` or `express` |
-| **Domain errors → HTTP** | `shared/errors.ts` (`ValidationError` 400, `NotFoundError` 404, `UnavailableError` 409) mapped once in `errorHandler` |
-| **C4 L1** | `ARCHITECTURE.md` |
+### Decision flowchart applied
+- Exactly one instance needed for a hard resource limit? → **Singleton** (`DatabasePool`) — and only there (ADR-003).
+- One product chosen by kind? → **Factory Method** (alert channel).
+- A family of related products that must match? → **Abstract Factory** (species profile).
+- Many optional parts, multi-step construction? → **Builder** (night plan).
 
-## What changed from Week 1
-- Plain `Error`s in services and use cases became typed `AppError`s (no Express import needed).
-- The demo moved from `main.ts` to `demo.ts`; `main.ts` now starts the HTTP server.
-- New: `NullLogger` (set `NEEROVA_LOG=off`) for quiet tests.
+## What changed from Week 2
+- `AlertDispatcher` takes an `AlertChannelFactory`; CRITICAL alerts now go to push + SMS + **voice call**.
+- Oxygen thresholds are **per species** (shrimp 4.0, tilapia 3.0, pangasius 2.5 mg/L) instead of one global number.
+- `FeedingPlanner` reads its feed rate and sessions from the species profile.

@@ -3,6 +3,7 @@ import { PlanningContext } from "./PlanningContext";
 import { RuleResult, SafetyRule } from "./SafetyRule";
 import { DoForecaster } from "./DoForecaster";
 import { ReadingValidator } from "../monitoring/ReadingValidator";
+import { Pond } from "../ponds/Pond";
 
 // Never ask for more aerators than the pond physically has.
 export class AeratorCapacityRule implements SafetyRule {
@@ -35,16 +36,19 @@ export class SensorHealthRule implements SafetyRule {
 // and repeat. If even every aerator all night is not enough, there is no safe repair.
 export class MinForecastDoRule implements SafetyRule {
   readonly name = "min-forecast-do";
-  constructor(private readonly forecaster: DoForecaster, private readonly minSafeDoMgL: number, private readonly uncertainty: number) {}
+  // Week 3: the minimum can come from the pond's species profile (Abstract Factory) instead of one global number.
+  constructor(private readonly forecaster: DoForecaster, private readonly minSafeDo: number | ((pond: Pond) => number), private readonly uncertainty: number) {}
+  private min(pond: Pond): number { return typeof this.minSafeDo === "number" ? this.minSafeDo : this.minSafeDo(pond); }
   firstViolation(slots: AerationSlot[], ctx: PlanningContext): number {
     const f = this.forecaster.forecast({ startDoMgL: ctx.reading.dissolvedOxygenMgL, temperatureC: ctx.reading.temperatureC,
       pond: ctx.pond, slots, demandFactor: this.uncertainty });
-    return f.findIndex((v) => v < this.minSafeDoMgL);
+    const min = this.min(ctx.pond);
+    return f.findIndex((v) => v < min);
   }
   evaluate(slots: AerationSlot[], ctx: PlanningContext): RuleResult {
     let idx = this.firstViolation(slots, ctx);
     if (idx < 0) return { ok: true };
-    const reason = `pessimistic forecast drops below ${this.minSafeDoMgL} mg/L at ${String(slots[idx].hour).padStart(2, "0")}:00`;
+    const reason = `pessimistic forecast drops below ${this.min(ctx.pond)} mg/L at ${String(slots[idx].hour).padStart(2, "0")}:00`;
     const max = ctx.pond.aerators.length;
     const work = slots.map((s) => ({ ...s }));
     while (idx >= 0) {

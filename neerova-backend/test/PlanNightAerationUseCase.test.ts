@@ -15,6 +15,7 @@ import { FlatTariff } from "../src/energy/FlatTariff";
 import { AlertDispatcher } from "../src/alerts/AlertDispatcher";
 import { PushChannel } from "../src/alerts/PushChannel";
 import { SmsChannel } from "../src/alerts/SmsChannel";
+import { DefaultAlertChannelFactory } from "../src/alerts/AlertChannelFactory";
 import { SequentialIdGenerator } from "../src/shared/SequentialIdGenerator";
 import { demoPond, fixedClock, reading, silentLogger } from "./support/fixtures";
 
@@ -23,7 +24,7 @@ function build(aerators = 3) {
   const ponds = new InMemoryPondRepository(); ponds.save(demoPond(aerators));
   const wq = new WaterQualityService(new InMemoryReadingRepository(), new ReadingValidator(), { warningDoMgL: 4, criticalDoMgL: 2 }, silentLogger);
   const push = new PushChannel(), sms = new SmsChannel();
-  const alerts = new AlertDispatcher(push, sms, silentLogger);
+  const alerts = new AlertDispatcher(new DefaultAlertChannelFactory({ push, sms }), silentLogger);
   const safety = new SafetyChecker([new AeratorCapacityRule(), new SensorHealthRule(30), new MinForecastDoRule(new DoForecaster(), 3, 1.2)]);
   const useCase = new PlanNightAerationUseCase(ponds, wq, new CostMinimisingPlanner(), safety,
     new AerationPlanService(new InMemoryPlanRepository(), clock, new SequentialIdGenerator(), silentLogger),
