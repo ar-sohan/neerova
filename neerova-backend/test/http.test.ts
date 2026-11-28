@@ -48,3 +48,11 @@ test("manual override is an undoable Command: switch, undo, audit", async () => 
   assert.equal((await (await fetch(`${base}/actuation/audit`)).json()).entries.length, 2);
   assert.equal((await post("/ponds/pond_01/aerators", { running: 99 })).status, 400);
 });
+test("POST /plans/:id/activate runs the saga (200 ACTIVE)", async () => {
+  await post("/ponds/pond_01/readings", { dissolvedOxygenMgL: 7, temperatureC: 30, ph: 7.5 });
+  const plan = await (await post("/ponds/pond_01/plans", {})).json();
+  const a = await post(`/plans/${plan.planId}/activate`, {});
+  assert.equal(a.status, 200); assert.equal((await a.json()).status, "ACTIVE");
+  const again = await post(`/plans/${plan.planId}/activate`, {});
+  assert.equal(again.status, 409); assert.equal((await again.json()).error.code, "ILLEGAL_TRANSITION");
+});

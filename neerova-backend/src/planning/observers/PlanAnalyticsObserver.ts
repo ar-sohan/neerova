@@ -5,6 +5,7 @@ export class PlanAnalyticsObserver implements PlanObserver {
   private readonly counts = { approved: 0, repaired: 0, rejected: 0 };
   private energyKwh = 0;
   async onPlanEvent(e: PlanEvent): Promise<void> {
+    if (e.type === "plan.activated") return;
     if (e.verdict === "APPROVED") this.counts.approved++;
     else if (e.verdict === "REPAIRED") this.counts.repaired++;
     else this.counts.rejected++;

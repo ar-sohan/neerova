@@ -1,4 +1,5 @@
 import { Money } from "../shared/Money";
+import { AppError } from "../shared/errors";
 import { AerationSlot } from "./AerationSlot";
 import type { AerationPlan } from "./AerationPlan";
 // STATE (Week 5). Each state class knows only its own legal transitions; illegal ones throw.
@@ -15,8 +16,8 @@ export interface PlanState {
   complete(plan: AerationPlan): PlanState;
   cancel(plan: AerationPlan): PlanState;
 }
-export class IllegalTransitionError extends Error {
-  constructor(from: PlanStatus, action: string) { super(`Invalid transition: cannot ${action} a plan that is ${from}`); this.name = "IllegalTransitionError"; }
+export class IllegalTransitionError extends AppError {
+  constructor(from: PlanStatus, action: string) { super(`Invalid transition: cannot ${action} a plan that is ${from}`, 409, "ILLEGAL_TRANSITION"); }
 }
 abstract class BaseState implements PlanState {
   abstract readonly status: PlanStatus;

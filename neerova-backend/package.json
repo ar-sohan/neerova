@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.5.0-week5",
-  "description": "Neerova backend. Week 5: behavioural patterns (control Strategy, plan-event Observer, actuation Command, feeding Template Method, plan-lifecycle State).",
+  "version": "0.6.0-week6",
+  "description": "Neerova backend. Week 6: event broker, circuit breaker + retry, cloud-to-local planner fallback and a plan-activation saga inside the modular monolith.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

@@ -6,5 +6,6 @@ import { PlanningContext } from "./PlanningContext";
 // Week 11 plugs an LLM-backed agent into this same interface.
 export interface PlanningAgent {
   readonly name: string;
-  propose(ctx: PlanningContext): AerationSlot[];
+  // Week 6: may be async — a remote (cloud) planner answers over the network.
+  propose(ctx: PlanningContext): AerationSlot[] | Promise<AerationSlot[]>;
 }
