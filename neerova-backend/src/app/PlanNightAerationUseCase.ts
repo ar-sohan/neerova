@@ -10,7 +10,7 @@ import { AerationPlan } from "../planning/AerationPlan";
 import { PlanningContext } from "../planning/PlanningContext";
 import { aeratorHours } from "../planning/AerationSlot";
 import { TariffPolicy } from "../energy/TariffPolicy";
-import { AlertDispatcher } from "../alerts/AlertDispatcher";
+import { PlanEventPublisher } from "../planning/PlanEvents";
 
 export interface PlanNightInput { pondId: string; startHour?: number; hours?: number; }
 export interface PlanNightOutput { plan: AerationPlan; report: SafetyReport; cost?: Money; energyKwh?: number; }
@@ -25,7 +25,7 @@ export class PlanNightAerationUseCase {
     private readonly safety: SafetyChecker,
     private readonly plans: AerationPlanService,
     private readonly tariff: TariffPolicy,
-    private readonly alerts: AlertDispatcher,
+    private readonly events: PlanEventPublisher,   // Week 5: Observer, not a direct alert dispatcher
     private readonly clock: Clock,
     private readonly logger: Logger,
     private readonly defaults: { startHour: number; hours: number },
@@ -46,15 +46,15 @@ export class PlanNightAerationUseCase {
 
     if (report.verdict === "REJECTED") {                            // 3a. no safe plan exists
       this.plans.reject(plan, report.findings);
-      await this.alerts.alert("CRITICAL", pond.ownerContact,
-        `${pond.name}: no safe aeration plan tonight. Run ALL aerators now and stop feeding. (${report.findings.join("; ")})`);
+      await this.events.publish({ type: "plan.rejected", planId: plan.id, pondId: pond.id, pondName: pond.name, ownerContact: pond.ownerContact,
+        verdict: report.verdict, aeratorHours: 0, energyKwh: 0, cost: "-", findings: report.findings });
       return { plan, report };
     }
     const { kwh, cost } = this.tariff.quote(pond, report.slots);    // 3b. approve and price it
     this.plans.approve(plan, report.slots, kwh, cost, report.findings);
-    const repaired = report.verdict === "REPAIRED" ? " (made safer by the safety layer)" : "";
-    await this.alerts.alert("INFO", pond.ownerContact,
-      `${pond.name}: tonight's plan approved${repaired} — ${aeratorHours(report.slots)} aerator-hours, ~${kwh} kWh, est. ${cost.toString()}.`);
+    // Publish a domain event; observers alert the farmer, update analytics, ...
+    await this.events.publish({ type: "plan.approved", planId: plan.id, pondId: pond.id, pondName: pond.name, ownerContact: pond.ownerContact,
+      verdict: report.verdict, aeratorHours: aeratorHours(report.slots), energyKwh: kwh, cost: cost.toString(), findings: report.findings });
     this.logger.info("plan.ready", { planId: plan.id, verdict: report.verdict });
     return { plan, report, cost, energyKwh: kwh };
   }
