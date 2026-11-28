@@ -10,6 +10,7 @@ import { AerationPlan } from "../planning/AerationPlan";
 import { PlanningContext } from "../planning/PlanningContext";
 import { aeratorHours } from "../planning/AerationSlot";
 import { TariffPolicy } from "../energy/TariffPolicy";
+import { WeatherPort } from "../weather/WeatherPort";
 import { PlanEventPublisher } from "../planning/PlanEvents";
 
 export interface PlanNightInput { pondId: string; startHour?: number; hours?: number; }
@@ -29,6 +30,7 @@ export class PlanNightAerationUseCase {
     private readonly clock: Clock,
     private readonly logger: Logger,
     private readonly defaults: { startHour: number; hours: number },
+    private readonly weather?: WeatherPort,         // Week 9: cached weather (optional)
   ) {}
 
   async execute(input: PlanNightInput): Promise<PlanNightOutput> {
@@ -39,6 +41,10 @@ export class PlanNightAerationUseCase {
 
     const ctx: PlanningContext = { pond, reading, now: this.clock.now(),
       startHour: input.startHour ?? this.defaults.startHour, hours: input.hours ?? this.defaults.hours };
+    if (this.weather) {
+      try { ctx.weather = await this.weather.tonight(pond.farmId); }
+      catch (err) { this.logger.warn("weather.unavailable", { farmId: pond.farmId }); } // plan without it; the rule stays pessimistic
+    }
 
     const proposal = await this.agent.propose(ctx);                       // 1. the agent proposes
     const plan = this.plans.propose(pond.id, this.agent.name, proposal);

@@ -38,10 +38,12 @@ export class MinForecastDoRule implements SafetyRule {
   readonly name = "min-forecast-do";
   // Week 3: the minimum can come from the pond's species profile (Abstract Factory) instead of one global number.
   constructor(private readonly forecaster: DoForecaster, private readonly minSafeDo: number | ((pond: Pond) => number), private readonly uncertainty: number) {}
+  // Week 9: an overcast day leaves less oxygen reserve, so the forecast becomes more pessimistic.
+  overcastPenalty = 1.15;
   private min(pond: Pond): number { return typeof this.minSafeDo === "number" ? this.minSafeDo : this.minSafeDo(pond); }
   firstViolation(slots: AerationSlot[], ctx: PlanningContext): number {
     const f = this.forecaster.forecast({ startDoMgL: ctx.reading.dissolvedOxygenMgL, temperatureC: ctx.reading.temperatureC,
-      pond: ctx.pond, slots, demandFactor: this.uncertainty });
+      pond: ctx.pond, slots, demandFactor: this.uncertainty * (ctx.weather?.overcast ? this.overcastPenalty : 1) });
     const min = this.min(ctx.pond);
     return f.findIndex((v) => v < min);
   }

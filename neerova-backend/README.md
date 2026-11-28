@@ -1,35 +1,40 @@
-# Neerova Backend — Week 8 (NFAs & Scalability)
+# Neerova Backend — Week 9 (Performance, Security & ADRs)
 
-`v0.8.0-week8` · branch `feature/week-08-nfa-scalability` · (Week 7 = mid-term, no code)
+`v0.9.0-week9` · branch `feature/week-09-performance-security`
 
-Builds on Weeks 1–6. Systems break on non-functional attributes, not missing features. Week 8 makes
-Neerova's scaling and partial-failure behaviour explicit, measurable and tested.
+Builds on Weeks 1–8. Week 9 adds cache-aside caching with TTLs, a Zero-Trust security pipeline, and the
+three observability pillars — each recorded as an ADR.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test        # 80 tests, incl. a latency fitness test for 1,000 ponds
-npm run demo    # shard spread, load balancers, bulkhead, then Weeks 3–6
-NEEROVA_READING_SHARDS=a,b,c,d npm start
+npm test        # 93 tests (incl. a secured HTTP suite)
+npm run demo
+# secured mode:
+NEEROVA_SECURITY=on NEEROVA_JWT_SECRET=change-me-to-a-long-secret NEEROVA_EDGE_API_KEYS=edge-key-01:farm_01 npm start
+```
+```bash
+curl -X POST localhost:3000/auth/otp/request -H 'content-type: application/json' -d '{"phone":"+8801700000001"}'
+# the 6-digit code is "sent by SMS" (see the server log / SMS outbox), then:
+curl -X POST localhost:3000/auth/otp/verify -H 'content-type: application/json' -d '{"phone":"+8801700000001","code":"<code>"}'
+curl localhost:3000/farms/farm_01/ponds -H "authorization: Bearer <token>"
+curl -X POST localhost:3000/ponds/pond_01/readings -H 'x-api-key: edge-key-01' -H 'content-type: application/json' -d '{"dissolvedOxygenMgL":6.4,"temperatureC":29,"ph":7.4}'
+curl localhost:3000/metrics -H "authorization: Bearer <token>"
 ```
 
-## Lecture → code map (Week 8)
+## Lecture → code map (Week 9)
 | Topic | Where | Neerova use |
 |---|---|---|
-| **Horizontal scaling** | stateless API + `composition/` | No session or plan state lives in a process; ASG min 2 / max 8 behind an ALB is a configuration change. |
-| **Sharding + consistent hashing** | `scaling/ConsistentHashRing.ts`, `ShardedReadingRepository.ts` | Readings (highest-volume data) are partitioned by `pondId`. Adding a 4th shard moves ~25 % of ponds instead of ~75 % with `hash % N` (tested). |
-| **Load balancing** | `scaling/LoadBalancer.ts` | Round robin for REST; least-connections for long-lived edge-box streams; unhealthy instances skipped. |
-| **Bulkhead** | `resilience/Bulkhead.ts` | Separate compartments: cloud planner (10), bKash (8). At dusk a slow LLM can't starve payments or health checks. |
-| **Timeout** | `resilience/timeout.ts` | Cloud planner 3 s, bKash 2 s. A plan that arrives after dawn is worthless. |
-| **Resilience stack** | `ResilientPlanningAgent`, `ResilientPaymentGateway` | bulkhead → circuit breaker → timeout → retry → dependency, with fallback to the local planner. |
-| **NFA fitness test** | `test/PlanningPerformance.test.ts` | p99 propose+verify per pond < 5 ms for 1,000 ponds. |
-| **CAP refined, ATAM** | `ARCHITECTURE.md` | Mini-ATAM below. |
+| **Cache-aside + TTL** | `performance/TtlCache.ts`, `weather/CachingWeatherProvider.ts` | Tonight's weather per farm cached 30 min: 500 ponds planning at dusk = 1 OpenWeatherMap call. |
+| Weather in the safety layer | `planning/rules.ts`, `PlanningContext.weather` | An overcast day → +15 % oxygen demand in the pessimistic forecast → more aeration. If weather is unavailable the plan proceeds (rule stays pessimistic). |
+| **Zero Trust pipeline** | `http/middleware/security.ts` | authenticate (401) → rate limit (429) → authorise (403) → validate (400). Only `/health` and `/auth/*` are public. |
+| **JWT** | `security/JwtService.ts` | HS256, 15-minute expiry, constant-time signature check. |
+| **Phone OTP login** | `accounts/OtpService.ts` (owner: Tanzimul) | 6-digit code by SMS, 5-minute TTL, 3 attempts → JWT. Farmers don't need passwords. |
+| **API keys (M2M)** | `security/ApiKeyGuard.ts` | One key per farm's edge box, stored hashed; an edge key may **only** post readings. |
+| **Authorisation** | `farmGuard`/`pondGuard`/`planGuard` | A farmer can only reach ponds and plans of their own farm; officers see all. |
+| **Rate limiting** | `security/RateLimiter.ts` | Token bucket per principal. |
+| **Observability** | `observability/MetricsRegistry.ts`, `Tracer.ts`, `MetricsObserver.ts`, `middleware/tracing.ts` | Structured JSON logs carry `traceId`; `x-trace-id` header on every response; `/metrics` shows counters + p50/p95/p99 latencies, breaker state, cache stats, safety intervention rate. |
+| **ADRs** | `ARCHITECTURE.md` | ADR-010, ADR-011, ADR-012 (Nygard format). |
 
-## Quality-attribute targets
-| Attribute | Target |
-|---|---|
-| Safety | 0 hours with forecast-unsafe DO in an approved plan (fault-injection suite, Week 10+) |
-| Availability | 99.9 % for the API; aeration continues during any cloud outage (edge-first) |
-| Performance | all ponds planned within 10 min of dusk; p99 API < 300 ms; critical alert < 30 s |
-| Scalability | 5,000 ponds / 1 reading per pond per minute ≈ 83 writes/s sustained |
+Security is **opt-in** (`NEEROVA_SECURITY=on`) so the earlier weeks' demos and tests keep working.

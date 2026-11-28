@@ -16,6 +16,17 @@ import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
 
 const hh = (h: number) => String(h).padStart(2, "0");
 
+async function week9(c: Container): Promise<void> {
+  console.log("\n=== Week 9 — performance, security, observability ===");
+  await c.recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, c.clock.now()));
+  c.weatherApi.set("farm_01", { overcast: true });
+  for (let i = 0; i < 5; i++) await c.planNight.execute({ pondId: "pond_01" });
+  console.log(`Cache-aside weather: 5 plans -> ${c.weatherApi.calls} API call(s); hits ${c.metrics.counter("weather.cache.hit")}`);
+  const token = c.jwt.sign({ sub: "user_01", role: "farmer", farmId: "farm_01" });
+  console.log(`JWT (15 min) for farmer: ${token.slice(0, 32)}…  verified -> ${JSON.stringify(c.jwt.verify(token))}`);
+  console.log(`Metrics: ${JSON.stringify(c.metrics.snapshot().counters)}`);
+}
+
 async function week8(c: Container): Promise<void> {
   console.log("\n=== Week 8 — NFAs & scalability ===");
   const perShard: Record<string, number> = {};
@@ -99,6 +110,6 @@ async function core(c: Container): Promise<void> {
 
 async function demo(): Promise<void> {
   const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });

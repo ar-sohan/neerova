@@ -4,10 +4,21 @@ import { PondController } from "./controllers/PondController";
 import { ReadingController } from "./controllers/ReadingController";
 import { PlanController } from "./controllers/PlanController";
 import { ActuationController } from "./controllers/ActuationController";
-export interface Controllers { health: HealthController; pond: PondController; reading: ReadingController; plan: PlanController; actuation: ActuationController; }
-export function buildRouter(c: Controllers): Router {
+import { AuthController } from "./controllers/AuthController";
+import { MetricsController } from "./controllers/MetricsController";
+import { ParamGuard } from "./middleware/security";
+export interface RouteGuards { farmId?: ParamGuard; pondId?: ParamGuard; planId?: ParamGuard; }
+export interface Controllers { health: HealthController; pond: PondController; reading: ReadingController; plan: PlanController; actuation: ActuationController; auth: AuthController; metrics: MetricsController; }
+export function buildRouter(c: Controllers, guards: RouteGuards = {}): Router {
   const r = Router();
+  // Week 9: authorisation guards run whenever a route has :farmId / :pondId / :planId.
+  if (guards.farmId) r.param("farmId", guards.farmId);
+  if (guards.pondId) r.param("pondId", guards.pondId);
+  if (guards.planId) r.param("planId", guards.planId);
   r.get("/health", c.health.get);
+  r.get("/metrics", c.metrics.get);
+  r.post("/auth/otp/request", c.auth.request);
+  r.post("/auth/otp/verify", c.auth.verify);
   r.get("/farms/:farmId/ponds", c.pond.listByFarm);
   r.get("/ponds/:pondId", c.pond.get);
   r.get("/ponds/:pondId/feeding/ration", c.pond.ration);
