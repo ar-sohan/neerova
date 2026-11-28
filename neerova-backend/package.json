@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.10.0-week10",
-  "description": "Neerova backend. Week 10: MQTT-style IoT topics, pond-node reflex, edge processing with offline buffering, and a hash-chained decision ledger.",
+  "version": "0.11.0-week11",
+  "description": "Neerova backend. Week 11: ReAct planning agent with tools, memory, step budget and guardrails; autonomy modes; RAG farmer advisor with a supervisor.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

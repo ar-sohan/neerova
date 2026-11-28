@@ -20,6 +20,8 @@ export interface AppConfig {
   securityEnabled: boolean; jwtSecret: string;                 // W9 Zero Trust (opt-in: NEEROVA_SECURITY=on)
   edgeApiKeys: string[]; rateLimitPerMin: number;              // "<key>:<farmId>" entries
   edgeDeadbandMgL: number; edgeHeartbeatMs: number;            // W10 edge filtering
+  primaryPlanner: string; agentMaxSteps: number;               // W11: "llm-agent" | "strategy"
+  autonomyMode: string;                                        // W11: SHADOW | SUPERVISED | AUTONOMOUS
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -51,6 +53,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     rateLimitPerMin: num(env.NEEROVA_RATE_LIMIT_PER_MIN, 120),
     edgeDeadbandMgL: num(env.NEEROVA_EDGE_DEADBAND_MG_L, 0.2),
     edgeHeartbeatMs: num(env.NEEROVA_EDGE_HEARTBEAT_MS, 10 * 60_000),
+    primaryPlanner: env.NEEROVA_PRIMARY_PLANNER ?? "llm-agent",
+    agentMaxSteps: num(env.NEEROVA_AGENT_MAX_STEPS, 8),
+    autonomyMode: env.NEEROVA_AUTONOMY ?? "AUTONOMOUS",
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }
