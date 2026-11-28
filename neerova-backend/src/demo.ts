@@ -11,7 +11,24 @@ import { aeratorHours } from "./planning/AerationSlot";
 import { ScheduledFeedingSession } from "./feeding/FeedingSession";
 import { AutoFeeder } from "./feeding/AutoFeeder";
 
+import { RoundRobinBalancer, LeastConnectionsBalancer } from "./scaling/LoadBalancer";
+import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
+
 const hh = (h: number) => String(h).padStart(2, "0");
+
+async function week8(c: Container): Promise<void> {
+  console.log("\n=== Week 8 — NFAs & scalability ===");
+  const perShard: Record<string, number> = {};
+  for (let i = 0; i < 300; i++) { const s = c.shardedReadings.shardFor(`pond_${i}`); perShard[s] = (perShard[s] ?? 0) + 1; }
+  console.log(`Consistent hashing: 300 ponds over shards -> ${JSON.stringify(perShard)}`);
+  const backends = [{ id: "api-1", healthy: true, activeConnections: 120 }, { id: "api-2", healthy: true, activeConnections: 15 }, { id: "api-3", healthy: false, activeConnections: 0 }];
+  const rr = new RoundRobinBalancer();
+  console.log(`Round robin (REST): ${[1, 2, 3, 4].map(() => rr.pick(backends)?.id).join(", ")} (api-3 unhealthy, skipped)`);
+  console.log(`Least connections (edge streams): ${new LeastConnectionsBalancer().pick(backends)?.id}`);
+  const bh = new Bulkhead(2, "cloud-planner"); let rejected = 0;
+  await Promise.all(Array.from({ length: 5 }, () => bh.execute(() => new Promise((r) => setTimeout(r, 5))).catch((e) => { if (e instanceof BulkheadFullError) rejected++; })));
+  console.log(`Bulkhead(2): 5 simultaneous planner calls -> ${rejected} rejected fast (they use the local fallback)`);
+}
 
 async function week6(c: Container): Promise<void> {
   console.log("\n=== Week 6 — distributed & cloud-native ===");
@@ -82,6 +99,6 @@ async function core(c: Container): Promise<void> {
 
 async function demo(): Promise<void> {
   const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });

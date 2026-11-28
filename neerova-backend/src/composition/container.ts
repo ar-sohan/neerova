@@ -26,6 +26,9 @@ import { CostMinimisingStrategy } from "../planning/ControlStrategy";
 import { ResilientPaymentGateway } from "../payments/ResilientPaymentGateway";
 import { SimulatedEdgeGateway } from "../edge/EdgeGateway";
 import { ActivatePlanUseCase } from "../app/ActivatePlanUseCase";
+import { Bulkhead } from "../resilience/Bulkhead";
+import { ShardedReadingRepository } from "../scaling/ShardedReadingRepository";
+import { ReadingRepository } from "../monitoring/ReadingRepository";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -55,13 +58,13 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.6.0-week6";
+export const VERSION = "0.8.0-week8";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): Container {
   const config = loadConfig(env);
@@ -73,7 +76,9 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const ponds = new InMemoryPondRepository();
   seedDemoFarm(ponds);
   // W4 Proxy: latest readings are served from a cache in front of the real store (Redis role).
-  const readings = new CachingReadingProxy(new InMemoryReadingRepository(), logger);
+  // W8 Sharding: behind the cache, readings are partitioned by pondId on a consistent-hash ring.
+  const shardedReadings = new ShardedReadingRepository(new Map<string, ReadingRepository>(config.readingShards.map((n) => [n, new InMemoryReadingRepository()])));
+  const readings = new CachingReadingProxy(shardedReadings, logger);
   // W4 Adapter: the legacy vendor probe is exposed through our SensorPort.
   const probeSdk = new LegacyProbeSdk(); seedProbes(probeSdk);
   const sensors: SensorPort = new LegacyProbeAdapter(probeSdk, probeForPond, clock);
@@ -103,7 +108,9 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // strategy agent (what the edge box runs) takes over. Either proposal still goes through the safety layer.
   const cloudPlanner = new RemotePlannerClient(new CostMinimisingStrategy());
   const plannerBreaker = new CircuitBreaker({ failureThreshold: config.plannerFailureThreshold, cooldownMs: config.plannerCooldownMs }, clock);
-  const resilientPlanner = new ResilientPlanningAgent(cloudPlanner, agent, plannerBreaker, logger);
+  // W8: + timeout and a bulkhead so a slow LLM cannot exhaust the workers at dusk.
+  const resilientPlanner = new ResilientPlanningAgent(cloudPlanner, agent, plannerBreaker, logger,
+    { timeoutMs: config.plannerTimeoutMs, bulkhead: new Bulkhead(config.plannerMaxConcurrent, "cloud-planner") });
   // W5 Observer: plan decisions are published; observers alert the farmer and record analytics.
   // W6 Event-driven: plan events travel through a shared broker (Observer -> pub/sub).
   const broker = new EventBroker(logger);
@@ -119,7 +126,8 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W5 Command: manual aerator overrides are undoable, audited commands.
   const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock));
   const payments = new PaymentService(new ResilientPaymentGateway(new BkashGateway(),
-    new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock)), logger);
+    new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock),
+    3, config.paymentTimeoutMs, new Bulkhead(config.paymentMaxConcurrent, "bkash")), logger);
   // W6 Saga: activating a plan spans the plan store, the edge box and the farmer notification.
   const edge = new SimulatedEdgeGateway();
   const activatePlan = new ActivatePlanUseCase(planRepo, ponds, edge, events, logger);
@@ -132,5 +140,5 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     plan: new PlanController(facade, planRepo, activatePlan),
     actuation: new ActuationController(override),
   } });
-  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
 }

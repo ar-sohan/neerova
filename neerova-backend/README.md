@@ -1,43 +1,35 @@
-# Neerova Backend — Week 6 (Distributed & Cloud-Native Patterns)
+# Neerova Backend — Week 8 (NFAs & Scalability)
 
-`v0.6.0-week6` · branch `feature/week-06-distributed-cloud-native`
+`v0.8.0-week8` · branch `feature/week-08-nfa-scalability` · (Week 7 = mid-term, no code)
 
-Builds on Weeks 1–5. Week 6 adds the distributed-systems patterns — **inside the modular monolith**
-(ADR-007). They work in-process today and keep working unchanged when calls later cross the network.
+Builds on Weeks 1–6. Systems break on non-functional attributes, not missing features. Week 8 makes
+Neerova's scaling and partial-failure behaviour explicit, measurable and tested.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test        # 73 tests
-npm run demo    # cloud planner up/down + breaker, saga success and compensation, then Weeks 3–5
-npm start
-```
-```bash
-curl -X POST localhost:3000/ponds/pond_01/readings -H 'content-type: application/json' -d '{"dissolvedOxygenMgL":7,"temperatureC":30,"ph":7.5}'
-curl -X POST localhost:3000/ponds/pond_01/plans -H 'content-type: application/json' -d '{}'
-curl -X POST localhost:3000/plans/plan_0001/activate
+npm test        # 80 tests, incl. a latency fitness test for 1,000 ponds
+npm run demo    # shard spread, load balancers, bulkhead, then Weeks 3–6
+NEEROVA_READING_SHARDS=a,b,c,d npm start
 ```
 
-## Lecture → code map (Week 6)
-| Topic | Where | What it does in Neerova |
+## Lecture → code map (Week 8)
+| Topic | Where | Neerova use |
 |---|---|---|
-| **Event-driven architecture** | `messaging/EventBroker.ts`, `DomainEvents.ts` | Topics `plan.approved`, `plan.rejected`, `plan.activated`. `PlanEventPublisher` (W5 Observer) now publishes through the broker; a failing subscriber is isolated. |
-| **Circuit Breaker** | `resilience/CircuitBreaker.ts` | CLOSED → OPEN after N failures → HALF_OPEN trial after the cool-down. Protects the cloud planner (3 failures, 30 s) and bKash (3 failures, 10 s). |
-| **Retry + backoff** | `resilience/retry.ts` | Exponential backoff; safe for payments because of idempotency keys. |
-| **Design for failure / fallback** | `planning/ResilientPlanningAgent.ts`, `RemotePlannerClient.ts` | Cloud planner first; on failure or open breaker, the local strategy agent (the edge-side planner) proposes. **Either proposal still goes through the safety layer** — degraded never means unverified. |
-| **Saga (orchestration)** | `app/Saga.ts`, `app/ActivatePlanUseCase.ts`, `edge/EdgeGateway.ts` | Activate plan → push schedule to the edge box → publish `plan.activated`. Edge offline → the plan is compensated to CANCELLED. `POST /plans/:id/activate`. |
-| **API Gateway role** | `http/` | The HTTP layer is our single entry point (routing, validation, error mapping); business logic stays out of it. A real gateway (ALB + API Gateway) arrives with the deployment. |
-| **Resilient payments** | `payments/ResilientPaymentGateway.ts` | Decorator: breaker + retry around bKash, same `PaymentGateway` interface. |
+| **Horizontal scaling** | stateless API + `composition/` | No session or plan state lives in a process; ASG min 2 / max 8 behind an ALB is a configuration change. |
+| **Sharding + consistent hashing** | `scaling/ConsistentHashRing.ts`, `ShardedReadingRepository.ts` | Readings (highest-volume data) are partitioned by `pondId`. Adding a 4th shard moves ~25 % of ponds instead of ~75 % with `hash % N` (tested). |
+| **Load balancing** | `scaling/LoadBalancer.ts` | Round robin for REST; least-connections for long-lived edge-box streams; unhealthy instances skipped. |
+| **Bulkhead** | `resilience/Bulkhead.ts` | Separate compartments: cloud planner (10), bKash (8). At dusk a slow LLM can't starve payments or health checks. |
+| **Timeout** | `resilience/timeout.ts` | Cloud planner 3 s, bKash 2 s. A plan that arrives after dawn is worthless. |
+| **Resilience stack** | `ResilientPlanningAgent`, `ResilientPaymentGateway` | bulkhead → circuit breaker → timeout → retry → dependency, with fallback to the local planner. |
+| **NFA fitness test** | `test/PlanningPerformance.test.ts` | p99 propose+verify per pond < 5 ms for 1,000 ponds. |
+| **CAP refined, ATAM** | `ARCHITECTURE.md` | Mini-ATAM below. |
 
-## Service boundaries we would extract (not yet — see ADR-007)
-| Future service | Why separate | Owns |
-|---|---|---|
-| Planning (agent + safety) | LLM calls, CPU, the riskiest code | plans, safety findings |
-| Alerts | bursty at dawn, third-party SMS/IVR | alert log |
-| Payments | PCI-like isolation, bKash credentials | subscriptions, charges |
-| Monitoring ingest | high write rate from pond nodes | readings |
-
-## What changed from Week 5
-- `PlanningAgent.propose()` may now be async (a remote planner answers over the network).
-- Plan state errors are `409 ILLEGAL_TRANSITION` instead of 500.
+## Quality-attribute targets
+| Attribute | Target |
+|---|---|
+| Safety | 0 hours with forecast-unsafe DO in an approved plan (fault-injection suite, Week 10+) |
+| Availability | 99.9 % for the API; aeration continues during any cloud outage (edge-first) |
+| Performance | all ponds planned within 10 min of dusk; p99 API < 300 ms; critical alert < 30 s |
+| Scalability | 5,000 ponds / 1 reading per pond per minute ≈ 83 writes/s sustained |

@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.6.0-week6",
-  "description": "Neerova backend. Week 6: event broker, circuit breaker + retry, cloud-to-local planner fallback and a plan-activation saga inside the modular monolith.",
+  "version": "0.8.0-week8",
+  "description": "Neerova backend. Week 8: NFAs and scalability (bulkhead, timeout, consistent-hash sharding of readings, load balancing, mini-ATAM).",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",
