@@ -1,29 +1,32 @@
-# Neerova — Architecture & Decision Log (cumulative, up to Week 2)
+# Neerova — Architecture & Decision Log (cumulative, up to Week 3)
 
-## Quality attributes → decisions in the code
-| Attribute | Failure story it prevents | Week 1 decision |
-|---|---|---|
-| **Safety / Reliability** | An agent switches aerators off at 2 a.m. and the fish suffocate | The agent only *proposes*; `SafetyChecker` (plain, deterministic code) verifies against a **pessimistic** forecast (+20 % demand). Stale/implausible sensor data → fail-safe "all aerators on". |
-| **Reliability** | Double-charging a farmer on a retried request | `Money` value object (poisha rounding); idempotency key `sub-{farm}-{month}` |
-| **Availability** | Farmer's phone is off during a DO crash | CRITICAL alerts go by push **and** SMS (`AlertDispatcher`) |
-| **Performance** | Slow planning at dusk | Forecast is O(hours × aerators), in-process, no network |
-| **Maintainability** | Every new rule/tariff edits core code | OCP seams: `SafetyRule`, `TariffPolicy`, `PaymentGateway`, `PlanningAgent` |
-| **Security** | Leaked keys / PII | Config from environment; no secrets in code (JWT/OTP arrive in Week 9) |
-| **Scalability** | One pond per process | Stateless services + repositories behind interfaces (Redis/PostgreSQL later) |
+Week-by-week snapshots live in `docs/weeks/`. Newest week first.
 
-## 4+1 views (Week 1)
-- **Logical:** `Pond`, `Aerator`, `WaterReading`, `AerationPlan`, `PlanningAgent`, `SafetyChecker`, `SafetyRule`, `TariffPolicy`, `AlertDispatcher`, `PaymentGateway`.
-- **Process:** dusk → `RecordReadingUseCase` (reading stored, critical → alert) → `PlanNightAerationUseCase` (propose → verify → price → notify).
-- **Development:** one module per folder under `src/`, each with an interface and its implementations.
-- **Physical (target):** ESP32 pond nodes → Raspberry Pi 5 edge box → Node.js API on AWS EC2 behind an ALB, PostgreSQL (RDS Multi-AZ), Redis (ElastiCache).
-- **Scenarios (+1):** (1) normal night plan is repaired and approved; (2) DO crash → critical alert, feeding skipped; (3) monthly bKash subscription is idempotent.
+## Week 3
 
-## ADR-000 — Polyglot persistence by CAP class · *Accepted (W1)*
-**Context:** some data must never be wrong (an approved plan, the actuation command log, payments); other data must always be readable even during a partition (latest sensor readings).
-**Decision:** approved plans, command log, payments → **CP** (PostgreSQL). Latest readings → **AP** (Redis). In Week 1 both are in-memory implementations of the same repository interfaces.
-**Consequences:** + each store fits its data; + swapping in real stores changes only the composition root. − two stores to operate; − readings may be briefly stale, which the sensor-health rule accounts for.
+### Creational patterns and the quality attributes they serve
+| Pattern | Quality attribute |
+|---|---|
+| Singleton `DatabasePool` | Availability / reliability — never exceed the database's connection limit |
+| Factory Method alert channels | Maintainability (OCP) — new channel without touching dispatch logic |
+| Abstract Factory species profiles | Safety / correctness — thresholds and feeding always match the species |
+| Builder night plans | Reliability — invalid plans cannot be constructed; proposals are immutable |
 
-## Layers (dependencies point downward only)
+### ADR-003 — Singleton only for the connection pool; DI-scoped single instances elsewhere · *Accepted (W3)*
+**Context:** several collaborators (config, logger, alert dispatcher) need exactly one instance, but a classic Singleton is hidden global state that makes tests order-dependent.
+**Decision:** We will use the Singleton pattern only for `DatabasePool`, where a hard external limit (RDS connections) makes "one per process" a correctness rule. Everything else is created once in the composition root and injected.
+**Alternatives:** *Singleton everywhere* — convenient, but global mutable state and hidden dependencies. *No Singleton at all, pool injected* — also valid; rejected for the pool because a second pool created by mistake would silently break the connection budget.
+**Consequences:** + connection budget guaranteed; + all other objects stay substitutable in tests. − the pool needs a `resetForTests()` escape hatch; − a Singleton is harder to replace when we move to a managed proxy (RDS Proxy), so the pool sits behind `infrastructure/`.
+
+### ADR-004 — Species profile as an Abstract Factory · *Accepted (W3)*
+**Context:** shrimp, tilapia and pangasius need different DO limits and feeding rates; three modules used separate hard-coded numbers.
+**Decision:** We will obtain oxygen thresholds and the feeding policy from one `SpeciesProfileFactory` per species.
+**Alternatives:** *A config table per module* — simple, but nothing keeps the tables consistent. *One big Species class with switch statements* — breaks OCP for each new species.
+**Consequences:** + a new species is one factory class; + modules can't disagree. − extra indirection; − values are still expert estimates and must be validated on real ponds.
+
+## Week 2
+
+### Layers (dependencies point downward only)
 ```
 Presentation   http/ (Express routes, controllers, DTOs, middleware)
      ↓
@@ -35,7 +38,7 @@ Infrastructure InMemory*Repository (→ PostgreSQL / Redis later), channel & gat
 ```
 Typical violations the fitness test catches: a service importing `express`, a domain file importing a DTO.
 
-## C4 Level 1 — System context
+### C4 Level 1 — System context
 ```mermaid
 flowchart LR
   farmer([Fish farmer<br/>Bangla app + SMS]) -->|views plans, receives alerts| N[Neerova system]
@@ -50,14 +53,40 @@ flowchart LR
   classDef ext fill:#ddd,stroke:#999,color:#333;
 ```
 
-## ADR-001 — Layered architecture; dependencies point downward only · *Accepted (W2)*
+### ADR-001 — Layered architecture; dependencies point downward only · *Accepted (W2)*
 **Context:** four developers will grow this codebase in parallel; business rules (especially safety rules) must be testable without HTTP or a database.
 **Decision:** We will use presentation → application → domain → infrastructure layers, with downward-only dependencies, enforced by `test/layering.test.ts`.
 **Alternatives:** *Unstructured Express app* — fastest start, but rules leak into route handlers (fat controllers). *Hexagonal from day one* — cleaner, but more ceremony than a 4-person team needs now.
 **Consequences:** + safety logic is framework-free and unit-tested; + the rule is machine-checked. − more files and mapping (DTOs); − every request crosses several layers.
 
-## ADR-002 — Start as a modular monolith · *Accepted (W2)*
+### ADR-002 — Start as a modular monolith · *Accepted (W2)*
 **Context:** team of 4, service boundaries still uncertain, a single pilot farm initially.
 **Decision:** We will ship one deployable with strict module boundaries (monitoring, planning+safety, feeding, alerts, payments). Migration path: 1 EC2 → 2–3 EC2 behind an ALB → extract **Planning** first (LLM calls, CPU) → Alerts → Payments → Monitoring ingest.
 **Alternatives:** *Microservices now* — independent scaling, but distributed transactions and ops cost before we know the seams. *Serverless functions* — cheap at idle, but cold starts at dusk planning time.
 **Consequences:** + one build, one deploy, easy debugging; + extraction is cheap because modules only talk through interfaces. − everything scales together; − one bad deploy affects all modules.
+
+## Week 1
+
+### Quality attributes → decisions in the code
+| Attribute | Failure story it prevents | Week 1 decision |
+|---|---|---|
+| **Safety / Reliability** | An agent switches aerators off at 2 a.m. and the fish suffocate | The agent only *proposes*; `SafetyChecker` (plain, deterministic code) verifies against a **pessimistic** forecast (+20 % demand). Stale/implausible sensor data → fail-safe "all aerators on". |
+| **Reliability** | Double-charging a farmer on a retried request | `Money` value object (poisha rounding); idempotency key `sub-{farm}-{month}` |
+| **Availability** | Farmer's phone is off during a DO crash | CRITICAL alerts go by push **and** SMS (`AlertDispatcher`) |
+| **Performance** | Slow planning at dusk | Forecast is O(hours × aerators), in-process, no network |
+| **Maintainability** | Every new rule/tariff edits core code | OCP seams: `SafetyRule`, `TariffPolicy`, `PaymentGateway`, `PlanningAgent` |
+| **Security** | Leaked keys / PII | Config from environment; no secrets in code (JWT/OTP arrive in Week 9) |
+| **Scalability** | One pond per process | Stateless services + repositories behind interfaces (Redis/PostgreSQL later) |
+
+### 4+1 views (Week 1)
+- **Logical:** `Pond`, `Aerator`, `WaterReading`, `AerationPlan`, `PlanningAgent`, `SafetyChecker`, `SafetyRule`, `TariffPolicy`, `AlertDispatcher`, `PaymentGateway`.
+- **Process:** dusk → `RecordReadingUseCase` (reading stored, critical → alert) → `PlanNightAerationUseCase` (propose → verify → price → notify).
+- **Development:** one module per folder under `src/`, each with an interface and its implementations.
+- **Physical (target):** ESP32 pond nodes → Raspberry Pi 5 edge box → Node.js API on AWS EC2 behind an ALB, PostgreSQL (RDS Multi-AZ), Redis (ElastiCache).
+- **Scenarios (+1):** (1) normal night plan is repaired and approved; (2) DO crash → critical alert, feeding skipped; (3) monthly bKash subscription is idempotent.
+
+### ADR-000 — Polyglot persistence by CAP class · *Accepted (W1)*
+**Context:** some data must never be wrong (an approved plan, the actuation command log, payments); other data must always be readable even during a partition (latest sensor readings).
+**Decision:** approved plans, command log, payments → **CP** (PostgreSQL). Latest readings → **AP** (Redis). In Week 1 both are in-memory implementations of the same repository interfaces.
+**Consequences:** + each store fits its data; + swapping in real stores changes only the composition root. − two stores to operate; − readings may be briefly stale, which the sensor-health rule accounts for.
+

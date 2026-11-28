@@ -1,7 +1,7 @@
 {
   "name": "neerova-backend",
-  "version": "0.2.0-week2",
-  "description": "Neerova backend. Week 2: layered architecture, Express MVC API and a composition root over the Week 1 SOLID core.",
+  "version": "0.3.0-week3",
+  "description": "Neerova backend. Week 3: creational patterns (Singleton pool, Factory Method alert channels, Abstract Factory species profiles, Builder plans).",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc",

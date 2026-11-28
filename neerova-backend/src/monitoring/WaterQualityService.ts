@@ -10,7 +10,7 @@ export class WaterQualityService {
   constructor(
     private readonly readings: ReadingRepository,
     private readonly validator: ReadingValidator,
-    private readonly thresholds: Thresholds,
+    private readonly thresholds: Thresholds | ((pondId: string) => Thresholds), // W3: per-species
     private readonly logger: Logger,
   ) {}
   record(reading: WaterReading): WaterStatus {
@@ -22,8 +22,9 @@ export class WaterQualityService {
     return status;
   }
   classify(r: WaterReading): WaterStatus {
-    if (r.dissolvedOxygenMgL < this.thresholds.criticalDoMgL) return "CRITICAL";
-    if (r.dissolvedOxygenMgL < this.thresholds.warningDoMgL || r.ph < 6.5 || r.ph > 9) return "WARNING";
+    const t = typeof this.thresholds === "function" ? this.thresholds(r.pondId) : this.thresholds;
+    if (r.dissolvedOxygenMgL < t.criticalDoMgL) return "CRITICAL";
+    if (r.dissolvedOxygenMgL < t.warningDoMgL || r.ph < 6.5 || r.ph > 9) return "WARNING";
     return "OK";
   }
   latest(pondId: string): WaterReading | undefined { return this.readings.latest(pondId); }
