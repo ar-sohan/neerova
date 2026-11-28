@@ -47,6 +47,15 @@ import { tracing } from "../http/middleware/tracing";
 import { AuthController } from "../http/controllers/AuthController";
 import { MetricsController } from "../http/controllers/MetricsController";
 import { seedAccounts } from "./seed";
+import { TopicBroker } from "../iot/TopicBroker";
+import { EdgeProcessor } from "../iot/EdgeProcessor";
+import { PondNode } from "../iot/PondNode";
+import { TelemetryIngest } from "../iot/TelemetryIngest";
+import { DecisionLedger } from "../ledger/DecisionLedger";
+import { HashChain } from "../ledger/HashChain";
+import { Topics } from "../messaging/DomainEvents";
+import { PlanDecidedEvent, PlanActivatedEvent } from "../planning/PlanEvents";
+import { LedgerController } from "../http/controllers/LedgerController";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -76,13 +85,13 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.9.0-week9";
+export const VERSION = "0.10.0-week10";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; weatherApi: SimulatedWeatherApi; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; weatherApi: SimulatedWeatherApi; mqtt: TopicBroker; edgeProcessor: EdgeProcessor; pondNodes: Map<string, PondNode>; ingest: TelemetryIngest; ledger: DecisionLedger; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export interface ContainerOptions { otpGenerator?: () => string; }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock(), opts: ContainerOptions = {}): Container {
@@ -140,6 +149,11 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const analytics = new PlanAnalyticsObserver();
   events.subscribe(analytics);
   events.subscribe(new MetricsObserver(metrics)); // W9: plan verdicts as metrics
+  // W10 Tamper-evident decision log: every plan verdict and activation is hash-chained.
+  const ledger = new DecisionLedger(new HashChain(clock));
+  for (const t of [Topics.PlanApproved, Topics.PlanRejected])
+    broker.subscribe<PlanDecidedEvent>(t, (e) => { ledger.record({ kind: e.type, pondId: e.pondId, ref: e.planId, detail: `${e.verdict} ${e.cost} ${e.findings.join("; ")}`.trim() }); });
+  broker.subscribe<PlanActivatedEvent>(Topics.PlanActivated, (e) => { ledger.record({ kind: e.type, pondId: e.pondId, ref: e.planId, detail: "schedule on edge box" }); });
   // W9 Cache-Aside: one weather API call per farm per TTL window, however many ponds plan at dusk.
   const weatherApi = new SimulatedWeatherApi();
   const weather = new CachingWeatherProvider(weatherApi, new TtlCache<NightWeather>(config.weatherTtlMs, clock), metrics);
@@ -149,7 +163,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   // W5 Command: manual aerator overrides are undoable, audited commands.
-  const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock));
+  const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock), ledger);
   const payments = new PaymentService(new ResilientPaymentGateway(new BkashGateway(),
     new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock),
     3, config.paymentTimeoutMs, new Bulkhead(config.paymentMaxConcurrent, "bkash")), logger);
@@ -158,6 +172,13 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const activatePlan = new ActivatePlanUseCase(planRepo, ponds, edge, events, logger);
   const feeding = new FeedingPlanner(ponds, readings);
 
+  // W10 IoT: pond nodes -> MQTT topics -> edge processor (filter, local reaction, offline buffer) -> cloud ingest.
+  const mqtt = new TopicBroker();
+  const ingest = new TelemetryIngest(recordReading, logger);
+  const edgeProcessor = new EdgeProcessor(mqtt, (r) => ingest.handle(r), { deadbandMgL: config.edgeDeadbandMgL, heartbeatMs: config.edgeHeartbeatMs,
+    criticalDoMgL: config.criticalDoMgL, aeratorsFor: (id) => ponds.findById(id)?.aerators.length ?? 0 });
+  const pondNodes = new Map<string, PondNode>();
+  for (const id of ["pond_01", "pond_02"]) { const p = ponds.findById(id)!; pondNodes.set(id, new PondNode(mqtt, p.farmId, p.id, p.aerators.length)); }
   // W9 Zero Trust: OTP login -> 15-minute JWT for people; per-farm API keys for edge boxes.
   const accounts = new InMemoryAccountRepository(); seedAccounts(accounts);
   const jwt = new JwtService(config.jwtSecret, clock);
@@ -170,6 +191,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   logger.info("security.mode", { enabled: config.securityEnabled });
   const app = createApp({ logger, firstMiddleware: [tracing(tracer, metrics)], preRouteMiddleware, guards, controllers: {
     auth: new AuthController(otp),
+    ledger: new LedgerController(ledger),
     metrics: new MetricsController(metrics, () => ({ readingCache: readings.stats(), plannerBreaker: plannerBreaker.current, planAnalytics: analytics.stats() })),
     health: new HealthController(VERSION),
     pond: new PondController(ponds, feeding),
@@ -177,5 +199,5 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     plan: new PlanController(facade, planRepo, activatePlan),
     actuation: new ActuationController(override),
   } });
-  return { weatherApi, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+  return { weatherApi, mqtt, edgeProcessor, pondNodes, ingest, ledger, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
 }

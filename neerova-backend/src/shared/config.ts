@@ -19,6 +19,7 @@ export interface AppConfig {
   weatherTtlMs: number;                                        // W9 cache-aside TTL for weather
   securityEnabled: boolean; jwtSecret: string;                 // W9 Zero Trust (opt-in: NEEROVA_SECURITY=on)
   edgeApiKeys: string[]; rateLimitPerMin: number;              // "<key>:<farmId>" entries
+  edgeDeadbandMgL: number; edgeHeartbeatMs: number;            // W10 edge filtering
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -48,6 +49,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtSecret: env.NEEROVA_JWT_SECRET ?? "dev-only-secret-change-me-please",
     edgeApiKeys: (env.NEEROVA_EDGE_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean),
     rateLimitPerMin: num(env.NEEROVA_RATE_LIMIT_PER_MIN, 120),
+    edgeDeadbandMgL: num(env.NEEROVA_EDGE_DEADBAND_MG_L, 0.2),
+    edgeHeartbeatMs: num(env.NEEROVA_EDGE_HEARTBEAT_MS, 10 * 60_000),
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

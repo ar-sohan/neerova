@@ -56,3 +56,8 @@ test("POST /plans/:id/activate runs the saga (200 ACTIVE)", async () => {
   const again = await post(`/plans/${plan.planId}/activate`, {});
   assert.equal(again.status, 409); assert.equal((await again.json()).error.code, "ILLEGAL_TRANSITION");
 });
+test("GET /ledger/verify and /ponds/:id/decisions expose the hash-chained log", async () => {
+  const v = await (await fetch(`${base}/ledger/verify`)).json();
+  assert.equal(v.valid, true); assert.ok(v.height > 1);
+  assert.ok((await (await fetch(`${base}/ponds/pond_01/decisions`)).json()).count >= 1);
+});
