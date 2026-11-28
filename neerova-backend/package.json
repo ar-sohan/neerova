@@ -1,0 +1,12 @@
+{
+  "name": "neerova-backend",
+  "version": "0.1.0-week1",
+  "description": "Neerova backend. Week 1: SOLID domain core for safety-verified pond aeration and feeding.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/src/main.js",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.6.0" }
+}
