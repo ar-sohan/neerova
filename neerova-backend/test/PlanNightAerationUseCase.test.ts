@@ -5,7 +5,9 @@ import { InMemoryPondRepository } from "../src/ponds/InMemoryPondRepository";
 import { InMemoryReadingRepository } from "../src/monitoring/InMemoryReadingRepository";
 import { ReadingValidator } from "../src/monitoring/ReadingValidator";
 import { WaterQualityService } from "../src/monitoring/WaterQualityService";
-import { CostMinimisingPlanner } from "../src/planning/PlanningAgent";
+import { CostMinimisingStrategy, StrategyPlanningAgent } from "../src/planning/ControlStrategy";
+import { PlanEventPublisher } from "../src/planning/PlanEvents";
+import { FarmerAlertObserver } from "../src/planning/observers/FarmerAlertObserver";
 import { SafetyChecker } from "../src/planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../src/planning/rules";
 import { DoForecaster } from "../src/planning/DoForecaster";
@@ -25,10 +27,11 @@ function build(aerators = 3) {
   const wq = new WaterQualityService(new InMemoryReadingRepository(), new ReadingValidator(), { warningDoMgL: 4, criticalDoMgL: 2 }, silentLogger);
   const push = new PushChannel(), sms = new SmsChannel();
   const alerts = new AlertDispatcher(new DefaultAlertChannelFactory({ push, sms }), silentLogger);
+  const events = new PlanEventPublisher(); events.subscribe(new FarmerAlertObserver(alerts));
   const safety = new SafetyChecker([new AeratorCapacityRule(), new SensorHealthRule(30), new MinForecastDoRule(new DoForecaster(), 3, 1.2)]);
-  const useCase = new PlanNightAerationUseCase(ponds, wq, new CostMinimisingPlanner(), safety,
+  const useCase = new PlanNightAerationUseCase(ponds, wq, new StrategyPlanningAgent(new CostMinimisingStrategy()), safety,
     new AerationPlanService(new InMemoryPlanRepository(), clock, new SequentialIdGenerator(), silentLogger),
-    new FlatTariff(10), alerts, clock, silentLogger, { startHour: 18, hours: 12 });
+    new FlatTariff(10), events, clock, silentLogger, { startHour: 18, hours: 12 });
   return { useCase, wq, push, sms, record: new RecordReadingUseCase(ponds, wq, alerts) };
 }
 test("propose -> verify -> act: the agent's cheap plan is repaired, approved and priced", async () => {
@@ -46,6 +49,7 @@ test("no safe plan -> plan REJECTED and a CRITICAL alert goes by push and SMS", 
   const out = await useCase.execute({ pondId: "pond_01" });
   assert.equal(out.plan.status, "REJECTED");
   assert.equal(push.outbox.length, 1); assert.equal(sms.outbox.length, 1);
+  assert.equal(out.plan.notes.length > 0, true);
 });
 test("a critical reading alerts the farmer immediately", async () => {
   const { record, sms } = build();

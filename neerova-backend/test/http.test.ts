@@ -40,3 +40,11 @@ test("POST plan with freshReading uses the probe; GET cost-breakdown returns a C
   const b = await (await fetch(`${base}/plans/${plan.planId}/cost-breakdown`)).json();
   assert.equal(b.total.amount, plan.cost.amount); assert.match(b.breakdown[0], /Night plan/);
 });
+test("manual override is an undoable Command: switch, undo, audit", async () => {
+  const s = await post("/ponds/pond_01/aerators", { running: 3 });
+  assert.equal((await s.json()).running, 3);
+  const u = await (await post("/actuation/undo", {})).json(); assert.match(u.undone, /switch-aerators pond_01 -> 3/);
+  assert.equal((await (await fetch(`${base}/ponds/pond_01/aerators`)).json()).running, 0);
+  assert.equal((await (await fetch(`${base}/actuation/audit`)).json()).entries.length, 2);
+  assert.equal((await post("/ponds/pond_01/aerators", { running: 99 })).status, 400);
+});

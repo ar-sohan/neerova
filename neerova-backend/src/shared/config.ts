@@ -10,6 +10,7 @@ export interface AppConfig {
   nightStartHour: number; nightHours: number;
   maxReadingAgeMin: number;      // sensor-health rule: older readings are not trusted
   subscriptionFee: number;       // monthly Neerova subscription (BDT)
+  controlStrategy: string;       // W5 Strategy: timer | threshold | cost-minimising
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -25,6 +26,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nightHours: num(env.NEEROVA_NIGHT_HOURS, 12),
     maxReadingAgeMin: num(env.NEEROVA_MAX_READING_AGE_MIN, 30),
     subscriptionFee: num(env.NEEROVA_SUBSCRIPTION_FEE, 499),
+    controlStrategy: env.NEEROVA_CONTROL_STRATEGY ?? "cost-minimising",
   };
 }
 function num(value: string | undefined, fallback: number): number {

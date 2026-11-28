@@ -10,7 +10,14 @@ import { InMemoryReadingRepository } from "../monitoring/InMemoryReadingReposito
 import { ReadingValidator } from "../monitoring/ReadingValidator";
 import { WaterQualityService } from "../monitoring/WaterQualityService";
 import { DoForecaster } from "../planning/DoForecaster";
-import { CostMinimisingPlanner } from "../planning/PlanningAgent";
+import { StrategyPlanningAgent, controlStrategy } from "../planning/ControlStrategy";
+import { PlanEventPublisher } from "../planning/PlanEvents";
+import { FarmerAlertObserver } from "../planning/observers/FarmerAlertObserver";
+import { PlanAnalyticsObserver } from "../planning/observers/PlanAnalyticsObserver";
+import { AeratorController } from "../actuation/AeratorController";
+import { CommandInvoker } from "../actuation/Command";
+import { ManualOverrideUseCase } from "../app/ManualOverrideUseCase";
+import { ActuationController } from "../http/controllers/ActuationController";
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
@@ -40,13 +47,13 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.4.0-week4";
+export const VERSION = "0.5.0-week5";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
-  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; agent: StrategyPlanningAgent; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
 }
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock()): Container {
   const config = loadConfig(env);
@@ -81,11 +88,21 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     new MinForecastDoRule(forecaster, (pond) => oxygenFor(pond.id).minSafeDoMgL, config.forecastUncertainty),
   ]);
   const tariff = new TimeOfUseTariff(config.tariffPerKwh, config.peakTariffPerKwh, config.peakStartHour, config.peakEndHour, config.currency);
-  const planNight = new PlanNightAerationUseCase(ponds, waterQuality, new CostMinimisingPlanner(), safety,
-    new AerationPlanService(planRepo, clock, ids, logger), tariff, alerts, clock, logger,
+  // W5 Strategy: the control algorithm is chosen from config and can be swapped at runtime.
+  const agent = new StrategyPlanningAgent(controlStrategy(config.controlStrategy, forecaster));
+  logger.info("control.strategy", { strategy: agent.name });
+  // W5 Observer: plan decisions are published; observers alert the farmer and record analytics.
+  const events = new PlanEventPublisher();
+  events.subscribe(new FarmerAlertObserver(alerts));
+  const analytics = new PlanAnalyticsObserver();
+  events.subscribe(analytics);
+  const planNight = new PlanNightAerationUseCase(ponds, waterQuality, agent, safety,
+    new AerationPlanService(planRepo, clock, ids, logger), tariff, events, clock, logger,
     { startHour: config.nightStartHour, hours: config.nightHours });
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
+  // W5 Command: manual aerator overrides are undoable, audited commands.
+  const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock));
   const payments = new PaymentService(new BkashGateway(), logger);
   const feeding = new FeedingPlanner(ponds, readings);
 
@@ -94,6 +111,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     pond: new PondController(ponds, feeding),
     reading: new ReadingController(recordReading, waterQuality, clock),
     plan: new PlanController(facade, planRepo),
+    actuation: new ActuationController(override),
   } });
-  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, payments, push, sms };
+  return { app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, agent, analytics, override, payments, push, sms };
 }

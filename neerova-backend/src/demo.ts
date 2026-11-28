@@ -1,13 +1,31 @@
-// Week 4 demo: structural patterns (Adapter, Facade, Proxy, Decorator, Composite) + Week 3 recap.
+// Week 5 demo: behavioural patterns (Strategy, Observer, Command, Template Method, State), then Weeks 3-4 recaps.
 import { buildContainer } from "./composition/container";
 import { WaterReading } from "./monitoring/WaterReading";
 import { Money } from "./shared/Money";
 import { AerationPlanBuilder } from "./planning/AerationPlanBuilder";
 import { speciesProfileFactory } from "./species/SpeciesProfileFactory";
 import { DatabasePool } from "./infrastructure/DatabasePool";
+import { TimerStrategy, ThresholdStrategy, CostMinimisingStrategy } from "./planning/ControlStrategy";
+import { DoForecaster } from "./planning/DoForecaster";
+import { aeratorHours } from "./planning/AerationSlot";
+import { ScheduledFeedingSession } from "./feeding/FeedingSession";
+import { AutoFeeder } from "./feeding/AutoFeeder";
 
 async function demo(): Promise<void> {
-  const { clock, recordReading, planNight, payments, sms, config, pool, facade, sensors, readingCache } = buildContainer();
+  const { clock, recordReading, planNight, payments, sms, config, pool, facade, sensors, readingCache, agent, analytics, override } = buildContainer();
+  console.log("\n=== Week 5 behavioural patterns ===");
+  await recordReading.execute(new WaterReading("pond_01", "node_01", 7.0, 30, 7.6, clock.now()));
+  for (const s of [new TimerStrategy(), new ThresholdStrategy(new DoForecaster()), new CostMinimisingStrategy()]) {
+    agent.setStrategy(s);
+    const out = await planNight.execute({ pondId: "pond_01" });
+    console.log(`Strategy ${s.name.padEnd(16)} final plan ${aeratorHours(out.report.verdict === "REJECTED" ? [] : out.plan.slots)} aerator-h -> ${out.report.verdict.padEnd(8)} cost ${out.cost?.toString()}`);
+  }
+  console.log(`Observer analytics: ${JSON.stringify(analytics.stats())}`);
+  await override.switch("pond_01", 4); await override.switch("pond_01", 1);
+  await override.undoLast();
+  console.log(`Command: after switch 4, switch 1, undo -> running ${override.status("pond_01").running}; audit ${override.audit().length} entries`);
+  const session = new ScheduledFeedingSession(readingCache, new AutoFeeder(), () => 75, 3).run("pond_01");
+  console.log(`Template Method feeding session: ${session.dispensedKg} kg (${session.reason})`);
   console.log("\n=== Week 3 creational patterns ===");
   console.log(`Singleton: same pool? ${pool === DatabasePool.getInstance()} (max ${pool.stats().max} connections)`);
   for (const sp of ["tilapia", "pangasius", "shrimp"]) {

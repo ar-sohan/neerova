@@ -1,37 +1,36 @@
-# Neerova Backend — Week 4 (Structural Design Patterns)
+# Neerova Backend — Week 5 (Behavioural Design Patterns)
 
-`v0.4.0-week4` · branch `feature/week-04-structural-patterns`
+`v0.5.0-week5` · branch `feature/week-05-behavioural-patterns`
 
-Builds on Weeks 1–3. Week 4 adds the five GoF **structural** patterns as real changes to the codebase —
-all of them favour composition over inheritance.
+Builds on Weeks 1–4. Week 5 replaces growing conditionals with delegated behaviour.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test       # 49 tests
-npm run demo   # Adapter -> Facade -> Composite cost tree -> Proxy stats
-npm start
+npm test        # 61 tests
+npm run demo    # compares the three control strategies, then Command undo and a feeding session
+NEEROVA_CONTROL_STRATEGY=timer npm start
 ```
 ```bash
-curl -X POST localhost:3000/ponds/pond_02/plans -H 'content-type: application/json' -d '{"freshReading":true}'
-curl localhost:3000/plans/plan_0001/cost-breakdown
+curl -X POST localhost:3000/ponds/pond_01/aerators -H 'content-type: application/json' -d '{"running":3}'
+curl -X POST localhost:3000/actuation/undo
+curl localhost:3000/actuation/audit
 ```
-Watch the server log: `reading_cache.miss` (Proxy) and `channel.send` (Decorator) appear in the normal flow.
 
-## Lecture → code map (Week 4)
+## Lecture → code map (Week 5)
 | Pattern | Where | What it does in Neerova |
 |---|---|---|
-| **Adapter** | `sensors/LegacyProbeAdapter.ts` (+ `LegacyProbeSdk`, `SensorPort`) | A vendor probe some farms already own reports `"O2%=92.0;T(F)=86.0;PH=7.60"`. The adapter turns it into a `WaterReading` in mg/L and °C (oxygen solubility curve). Changes the interface. |
-| **Facade** | `app/NightAerationFacade.ts` | `planTonight()` = probe → record reading → propose/verify/act; `costBreakdown()` builds the tree. `PlanController` now talks to one object. |
-| **Proxy** | `monitoring/CachingReadingProxy.ts` | Same `ReadingRepository` interface; serves `latest()` from memory (the Redis role, AP data), writes through on `append()`. Controls access. |
-| **Decorator** | `alerts/ChannelDecorators.ts` | `LoggingChannel(RetryingChannel(BanglaPrefixChannel(sms)))` — stackable behaviour, same interface, no subclass explosion. |
-| **Composite** | `energy/CostBreakdown.ts` | Night → peak/off-peak → hour → aerator line items; `amount()` recurses. Exposed at `GET /plans/:id/cost-breakdown`. |
+| **Strategy** | `planning/ControlStrategy.ts` | `TimerStrategy` (midnight–dawn, what farmers do today), `ThresholdStrategy` (reactive), `CostMinimisingStrategy` (cheap pre-dawn). `StrategyPlanningAgent` holds one and can `setStrategy()` at runtime; chosen by `NEEROVA_CONTROL_STRATEGY`. These are also the research baselines. |
+| **Observer** | `planning/PlanEvents.ts`, `planning/observers/*` | The use case publishes `plan.approved` / `plan.rejected`; `FarmerAlertObserver` alerts, `PlanAnalyticsObserver` tracks how often the safety layer intervened. |
+| **Command** | `actuation/Command.ts`, `SwitchAeratorsCommand.ts`, `AeratorController.ts`, `app/ManualOverrideUseCase.ts` | Manual aerator overrides are objects with `execute()`/`undo()`; the invoker keeps history and an audit log. Endpoints: `POST /ponds/:id/aerators`, `POST /actuation/undo`, `GET /actuation/audit`. |
+| **Template Method** | `feeding/FeedingSession.ts` (owner: Anurag) | `run()` = check oxygen → amount (hook) → dispense → record. `ScheduledFeedingSession` (fish) and `TrayCheckFeedingSession` (shrimp) override only the amount; neither can skip the oxygen check. |
+| **State** | `planning/PlanState.ts` | Plan lifecycle PROPOSED → APPROVED → ACTIVE → COMPLETED, or REJECTED / CANCELLED. Each state class owns its legal transitions; illegal ones throw `IllegalTransitionError`. Replaces Week 1's manual status checks. |
 
-**Exam tip applied:** the probe wrapper *changes the interface* → Adapter. The reading cache keeps the
-interface and *guards access* → Proxy. The channel wrappers keep the interface and *add behaviour* → Decorator.
+**Strategy vs State:** the *client* picks a control strategy and strategies don't know each other; a plan
+*moves itself* between states and each state knows its successors.
 
-## What changed from Week 3
-- `POST /ponds/:id/plans` accepts `{ "freshReading": true }` to probe the pond first (through the Facade).
-- `TariffPolicy` gained `rateFor(hour)` / `isPeak(hour)`; quotes now round per aerator-hour so the quote and the Composite tree always match to the poisha.
-- SMS alerts get a Bangla heading ("নীরোভা সতর্কতা") via a decorator.
+## What changed from Week 4
+- `PlanNightAerationUseCase` no longer calls `AlertDispatcher`; it publishes events.
+- `CostMinimisingPlanner` became `CostMinimisingStrategy` inside `StrategyPlanningAgent`.
+- `AerationPlan` delegates to State objects and gained `cancel()`.
