@@ -47,3 +47,15 @@ export class ActiveState extends BaseState {
 export class RejectedState extends BaseState { readonly status = "REJECTED" as const; }
 export class CompletedState extends BaseState { readonly status = "COMPLETED" as const; }
 export class CancelledState extends BaseState { readonly status = "CANCELLED" as const; }
+
+/** Week 15 (persistence): rebuild the State object for a status loaded from the database. */
+export function stateFor(status: PlanStatus): PlanState {
+  switch (status) {
+    case "PROPOSED": return new ProposedState();
+    case "APPROVED": return new ApprovedState();
+    case "ACTIVE": return new ActiveState();
+    case "REJECTED": return new RejectedState();
+    case "COMPLETED": return new CompletedState();
+    case "CANCELLED": return new CancelledState();
+  }
+}
