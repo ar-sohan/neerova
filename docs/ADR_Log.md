@@ -27,11 +27,13 @@ one. Statuses used: Proposed · Accepted · Deprecated · Superseded.
 | [ADR-018](adr/ADR-018-serverless-only-for-bursty-stateless-jobs.md) | Serverless only for bursty, stateless jobs | Accepted | W13 |
 | [ADR-019](adr/ADR-019-metric-driven-canary-for-planner-versions-blue-green-for-the.md) | Metric-driven canary for planner versions; blue-green for the API | Accepted | W13 |
 | [ADR-020](adr/ADR-020-ci-gate-on-every-push-and-own-resilience-primitives.md) | CI gate on every push; resilience primitives written in our own style | Accepted | W14 |
+| [ADR-021](adr/ADR-021-postgresql-and-redis-behind-the-existing-ports.md) | PostgreSQL and Redis behind the existing ports; commit-before-acknowledge write queue | Accepted | W15 |
+| [ADR-022](adr/ADR-022-transactional-outbox-for-plan-events.md) | Transactional outbox for plan events | Accepted | W15 |
+| [ADR-023](adr/ADR-023-containers-for-the-api-and-its-dependencies-secrets-in-the-environment.md) | Containers for the API and its dependencies; secrets in the environment | Accepted | W15 |
 
 ## Open / proposed (next ADRs)
 | ADR | Title | Status |
 |---|---|---|
-| ADR-021 | PostgreSQL + Redis behind the existing repository ports | Proposed (W15) |
-| ADR-022 | Transactional outbox for plan events | Proposed (W15) |
+| — | Asynchronous repository ports, so every read can go to PostgreSQL (true multi-instance scale-out) | Proposed |
 | — | Extract the Planning service (first extraction per ADR-002) | Deferred: no measured need |
-| — | Embeddings + pgvector for advisor retrieval | Proposed (W16) |
+| — | Real LLM adapter, embeddings + pgvector, Google sign-in for officers | Proposed (W16) |

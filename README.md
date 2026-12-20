@@ -21,12 +21,13 @@ else fails. Farmers get the plan, its electricity cost and any alerts by push, S
 ```bash
 cd neerova-backend
 npm install
-npm test          # 135 tests
+npm test          # 156 tests (9 need a database and are skipped without one)
 npm run demo      # walks through every week's patterns, newest first
 npm run compare   # simulated comparison of the planners (used in the architecture review)
 npm start         # API on http://localhost:3000
 ```
 Requires Node.js 20+. No database needed: storage is in-memory behind repository interfaces.
+With Docker, `cp .env.example .env && docker compose up --build` runs the API with PostgreSQL and Redis (Week 15).
 
 ## API (v0.13)
 | Method | Path | Purpose |
@@ -47,8 +48,11 @@ Requires Node.js 20+. No database needed: storage is in-memory behind repository
 ```
 neerova-backend/   TypeScript + Express modular monolith (src/, test/, README.md, ARCHITECTURE.md)
 docs/weeks/        WeekNN_README.md + WeekNN_ARCHITECTURE.md — what each week added and why
-docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-020)
-.github/workflows/ CI: build, test, compare and audit on every push
+docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-023)
+.github/workflows/ CI: build, test, compare and audit on every push; integration tests with PostgreSQL + Redis; Docker build
+docker-compose.yml API + PostgreSQL + Redis (+ Mosquitto with --profile edge)
+deploy/            container configuration (Mosquitto)
+.env.example       every environment variable, with safe example values
 docs/ADR_Log.md    ADR index with statuses
 docs/C4_Model.md   C4 Levels 1–3 (Mermaid) + golden thread
 docs/Architecture_Review.md        mini-ATAM review with measured trade-offs
@@ -74,3 +78,4 @@ Week 7 was the mid-term (no code).
 | 11 | Agentic AI: ReAct planning agent with tools, memory, step budget and guardrails; autonomy modes; RAG advisor | `feature/week-11-agentic-ai` | `v0.11.0-week11` | [README](docs/weeks/Week11_README.md) · [Architecture](docs/weeks/Week11_ARCHITECTURE.md) |
 | 12–13 | Documentation & review: C4 L1–L3, ADR log, mini-ATAM, serverless handlers, canary by pond | `feature/week-12-13-review-deployment` | `v0.13.0-week13` | [README](docs/weeks/Week13_README.md) · [Architecture](docs/weeks/Week13_ARCHITECTURE.md) |
 | 14 | Closing the gaps I: CI on every push, circuit breaker and retry rewritten in our own style | `feature/week-14-ci-own-resilience` | `v0.14.0-week14` | [README](docs/weeks/Week14_README.md) · [Architecture](docs/weeks/Week14_ARCHITECTURE.md) |
+| 15 | Closing the gaps II: PostgreSQL + Redis adapters, transactional outbox, unique ids, Docker Compose stack, CI integration job | `feature/week-15-persistence-outbox-docker` | `v0.15.0-week15` | [README](docs/weeks/Week15_README.md) · [Architecture](docs/weeks/Week15_ARCHITECTURE.md) |

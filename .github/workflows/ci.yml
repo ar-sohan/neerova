@@ -32,3 +32,48 @@ jobs:
         run: npm run compare
       - name: Fail on known high-severity vulnerabilities in runtime dependencies
         run: npm audit --omit=dev --audit-level=high
+
+  integration:
+    name: integration tests against real PostgreSQL and Redis
+    runs-on: ubuntu-latest
+    # GitHub starts these two containers next to the job and waits until they are healthy.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: neerova
+          POSTGRES_PASSWORD: neerova
+          POSTGRES_DB: neerova_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U neerova -d neerova_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      NEEROVA_TEST_DATABASE_URL: postgres://neerova:neerova@localhost:5432/neerova_test
+      NEEROVA_TEST_REDIS_URL: redis://localhost:6379
+    defaults:
+      run:
+        working-directory: neerova-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: neerova-backend/package-lock.json
+      - run: npm ci
+      - name: All tests, including the ones that need a database (no longer skipped)
+        run: npm test
+
+  docker:
+    name: the API image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t neerova-api ./neerova-backend

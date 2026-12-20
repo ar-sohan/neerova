@@ -1,9 +1,10 @@
 import { Express } from "express";
 import { AppConfig, loadConfig } from "../shared/config";
-import { Clock, Logger } from "../shared/types";
+import { Clock, IdGenerator, Logger } from "../shared/types";
 import { ConsoleLogger, NullLogger } from "../shared/ConsoleLogger";
 import { SystemClock } from "../shared/SystemClock";
 import { SequentialIdGenerator } from "../shared/SequentialIdGenerator";
+import { UniqueIdGenerator } from "../shared/UniqueIdGenerator";
 import { InMemoryPondRepository } from "../ponds/InMemoryPondRepository";
 import { PondRepository } from "../ponds/PondRepository";
 import { InMemoryReadingRepository } from "../monitoring/InMemoryReadingRepository";
@@ -76,6 +77,7 @@ import { nightlyPlanningHandler, NightlyPlanningEvent, NightlyPlanningResult, Ha
 import { SafetyChecker } from "../planning/SafetyChecker";
 import { AeratorCapacityRule, MinForecastDoRule, SensorHealthRule } from "../planning/rules";
 import { InMemoryPlanRepository } from "../planning/InMemoryPlanRepository";
+import { PlanRepository } from "../planning/PlanRepository";
 import { AerationPlanService } from "../planning/AerationPlanService";
 import { TimeOfUseTariff } from "../energy/TimeOfUseTariff";
 import { PushChannel } from "../alerts/PushChannel";
@@ -101,20 +103,33 @@ import { LegacyProbeAdapter } from "../sensors/LegacyProbeAdapter";
 import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
+import { InfrastructureAdapters, connectInfrastructure } from "./infrastructure";
+import { OutboxEventBroker } from "../messaging/Outbox";
+import { IdempotentPaymentGateway, InMemoryPaymentStore } from "../payments/IdempotentPaymentGateway";
+import { SharedWeatherCache } from "../weather/SharedWeatherCache";
+import { WeatherPort } from "../weather/WeatherPort";
 
-export const VERSION = "0.14.0-week14";
+export const VERSION = "0.15.0-week15";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
   app: Express; logger: Logger; config: AppConfig; clock: Clock;
   pool: DatabasePool; ponds: PondRepository; waterQuality: WaterQualityService; planNight: PlanNightAerationUseCase;
   recordReading: RecordReadingUseCase; facade: NightAerationFacade; sensors: SensorPort; probeSdk: LegacyProbeSdk; readingCache: CachingReadingProxy; shardedReadings: ShardedReadingRepository; canary: CanaryRouter; nightlyPlanning: Handler<NightlyPlanningEvent, NightlyPlanningResult>; weatherApi: SimulatedWeatherApi; llmAgent: ReActPlanningAgent; episodes: EpisodicMemory; advisor: Agent; autonomy: { mode: AutonomyMode }; mqtt: TopicBroker; edgeProcessor: EdgeProcessor; pondNodes: Map<string, PondNode>; ingest: TelemetryIngest; ledger: DecisionLedger; metrics: MetricsRegistry; tracer: Tracer; jwt: JwtService; otp: OtpService; accounts: AccountRepository; agent: StrategyPlanningAgent; cloudPlanner: RemotePlannerClient; plannerBreaker: CircuitBreaker; resilientPlanner: ResilientPlanningAgent; broker: EventBroker; edge: SimulatedEdgeGateway; activatePlan: ActivatePlanUseCase; analytics: PlanAnalyticsObserver; override: ManualOverrideUseCase; payments: PaymentService; push: PushChannel; sms: SmsChannel;
+  storage: string; infra: InfrastructureAdapters; plans: PlanRepository; close(): Promise<void>;
 }
-export interface ContainerOptions { otpGenerator?: () => string; }
+export interface ContainerOptions {
+  otpGenerator?: () => string;
+  /** Week 15: durable adapters from connectInfrastructure(); omitted = everything in memory (tests, demos). */
+  infra?: InfrastructureAdapters;
+  logger?: Logger;
+}
 export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock(), opts: ContainerOptions = {}): Container {
   const config = loadConfig(env);
-  const logger: Logger = env.NEEROVA_LOG === "off" ? new NullLogger() : new ConsoleLogger();
-  const ids = new SequentialIdGenerator();
+  const logger: Logger = opts.logger ?? (env.NEEROVA_LOG === "off" ? new NullLogger() : new ConsoleLogger());
+  const infra: InfrastructureAdapters = opts.infra ?? { storage: "memory", close: async () => undefined };
+  // W15: durable storage needs ids that never repeat after a restart (see UniqueIdGenerator).
+  const ids: IdGenerator = infra.planRepo ? new UniqueIdGenerator() : new SequentialIdGenerator();
 
   // W3 Singleton: the one process-wide pool (repositories will borrow from it once PostgreSQL lands).
   const pool = DatabasePool.getInstance({ maxConnections: 20 });
@@ -125,11 +140,12 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W4 Proxy: latest readings are served from a cache in front of the real store (Redis role).
   // W8 Sharding: behind the cache, readings are partitioned by pondId on a consistent-hash ring.
   const shardedReadings = new ShardedReadingRepository(new Map<string, ReadingRepository>(config.readingShards.map((n) => [n, new InMemoryReadingRepository()])));
-  const readings = new CachingReadingProxy(shardedReadings, logger);
+  // W15: in PostgreSQL/Redis mode the sharded store is wrapped so appends are also stored durably and shared.
+  const readings = new CachingReadingProxy(infra.wrapReadings ? infra.wrapReadings(shardedReadings) : shardedReadings, logger);
   // W4 Adapter: the legacy vendor probe is exposed through our SensorPort.
   const probeSdk = new LegacyProbeSdk(); seedProbes(probeSdk);
   const sensors: SensorPort = new LegacyProbeAdapter(probeSdk, probeForPond, clock);
-  const planRepo = new InMemoryPlanRepository();
+  const planRepo = infra.planRepo ?? new InMemoryPlanRepository();   // W15: PostgresPlanRepository when DATABASE_URL is set
 
   // W3 Abstract Factory: every threshold is looked up through the pond's species profile family.
   const oxygenFor = (pondId: string) => speciesProfileFactory(ponds.findById(pondId)?.species ?? "tilapia").createOxygenThresholds();
@@ -170,7 +186,8 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     { timeoutMs: config.plannerTimeoutMs, bulkhead: new Bulkhead(config.plannerMaxConcurrent, "cloud-planner") });
   // W5 Observer: plan decisions are published; observers alert the farmer and record analytics.
   // W6 Event-driven: plan events travel through a shared broker (Observer -> pub/sub).
-  const broker = new EventBroker(logger);
+  // W15: with a database the broker writes every event to the transactional outbox before delivering it.
+  const broker = infra.outbox ? new OutboxEventBroker(infra.outbox, logger) : new EventBroker(logger);
   const events = new PlanEventPublisher(broker);
   events.subscribe(new FarmerAlertObserver(alerts));
   const analytics = new PlanAnalyticsObserver();
@@ -180,13 +197,15 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   for (const t of [Topics.PlanApproved, Topics.PlanRejected]) broker.subscribe<PlanDecidedEvent>(t, (e) => { canary.observe(canary.trackFor(e.pondId), e.verdict); });
   broker.subscribe<PlanDecidedEvent>(Topics.PlanRejected, (e) => { episodes.record({ pondId: e.pondId, at: clock.now().toISOString(), verdict: e.verdict, aeratorHours: 0 }); });
   // W10 Tamper-evident decision log: every plan verdict and activation is hash-chained.
-  const ledger = new DecisionLedger(new HashChain(clock));
+  const ledger = new DecisionLedger(infra.ledgerChain ?? new HashChain(clock));   // W15: chain loaded from PostgreSQL
   for (const t of [Topics.PlanApproved, Topics.PlanRejected])
     broker.subscribe<PlanDecidedEvent>(t, (e) => { ledger.record({ kind: e.type, pondId: e.pondId, ref: e.planId, detail: `${e.verdict} ${e.cost} ${e.findings.join("; ")}`.trim() }); });
   broker.subscribe<PlanActivatedEvent>(Topics.PlanActivated, (e) => { ledger.record({ kind: e.type, pondId: e.pondId, ref: e.planId, detail: "schedule on edge box" }); });
   // W9 Cache-Aside: one weather API call per farm per TTL window, however many ponds plan at dusk.
   const weatherApi = new SimulatedWeatherApi();
-  const weather = new CachingWeatherProvider(weatherApi, new TtlCache<NightWeather>(config.weatherTtlMs, clock), metrics);
+  // W15: a second, shared cache level in Redis, so a cluster still makes one call per farm per TTL window.
+  const weatherSource: WeatherPort = infra.kv ? new SharedWeatherCache(weatherApi, infra.kv, config.weatherTtlMs, logger) : weatherApi;
+  const weather = new CachingWeatherProvider(weatherSource, new TtlCache<NightWeather>(config.weatherTtlMs, clock), metrics);
   const planNight = new PlanNightAerationUseCase(ponds, waterQuality, resilientPlanner, safety,
     new AerationPlanService(planRepo, clock, ids, logger), tariff, events, clock, logger,
     { startHour: config.nightStartHour, hours: config.nightHours }, weather);
@@ -194,9 +213,10 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   // W5 Command: manual aerator overrides are undoable, audited commands.
   const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock), ledger);
-  const payments = new PaymentService(new ResilientPaymentGateway(new BkashGateway(),
+  // W15: the idempotency record lives in a durable store, so a restart can never cause a double charge.
+  const payments = new PaymentService(new IdempotentPaymentGateway(new ResilientPaymentGateway(new BkashGateway(),
     new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock),
-    3, config.paymentTimeoutMs, new Bulkhead(config.paymentMaxConcurrent, "bkash")), logger);
+    3, config.paymentTimeoutMs, new Bulkhead(config.paymentMaxConcurrent, "bkash")), infra.paymentStore ?? new InMemoryPaymentStore()), logger);
   // W6 Saga: activating a plan spans the plan store, the edge box and the farmer notification.
   const edge = new SimulatedEdgeGateway();
   const autonomy = { mode: parseAutonomy(config.autonomyMode) }; // W11 human-in-the-loop
@@ -232,8 +252,8 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     ledger: new LedgerController(ledger),
     advisor: new AdvisorController(advisor, llmAgent),
     deploy: new DeployController(canary),
-    metrics: new MetricsController(metrics, () => ({ readingCache: readings.stats(), plannerBreaker: plannerBreaker.current, planAnalytics: analytics.stats() })),
-    health: new HealthController(VERSION),
+    metrics: new MetricsController(metrics, () => ({ readingCache: readings.stats(), plannerBreaker: plannerBreaker.current, storage: infra.storage, writeQueues: infra.queueStats?.() ?? {}, planAnalytics: analytics.stats() })),
+    health: new HealthController(VERSION, () => ({ storage: infra.storage })),
     pond: new PondController(ponds, feeding),
     reading: new ReadingController(recordReading, waterQuality, clock),
     plan: new PlanController(facade, planRepo, activatePlan),
@@ -241,5 +261,19 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   } });
   // W13 Serverless: the same Facade, exposed as a stateless scheduled handler (one invocation per farm).
   const nightlyPlanning = nightlyPlanningHandler(ponds, facade);
-  return { canary, nightlyPlanning, llmAgent, episodes, advisor, autonomy, weatherApi, mqtt, edgeProcessor, pondNodes, ingest, ledger, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+  return { storage: infra.storage, infra, plans: planRepo, close: () => infra.close(), canary, nightlyPlanning, llmAgent, episodes, advisor, autonomy, weatherApi, mqtt, edgeProcessor, pondNodes, ingest, ledger, metrics, tracer, jwt, otp, accounts, app, logger, config, clock, pool, ponds, waterQuality, planNight, recordReading, facade, sensors, probeSdk, readingCache: readings, shardedReadings, agent, cloudPlanner, plannerBreaker, resilientPlanner, broker, edge, activatePlan, analytics, override, payments, push, sms };
+}
+
+/**
+ * Week 15: the production entry point. Connects PostgreSQL/Redis when DATABASE_URL/REDIS_URL are set,
+ * builds the same object graph as buildContainer(), reloads stored readings and re-delivers any outbox
+ * events a previous crash left behind.
+ */
+export async function buildContainerAsync(env: NodeJS.ProcessEnv = process.env, clock: Clock = new SystemClock(), opts: ContainerOptions = {}): Promise<Container> {
+  const logger: Logger = opts.logger ?? (env.NEEROVA_LOG === "off" ? new NullLogger() : new ConsoleLogger());
+  const infra = await connectInfrastructure(loadConfig(env), clock, logger);
+  const c = buildContainer(env, clock, { ...opts, infra, logger });
+  if (infra.hydrateReadings) logger.info("readings.hydrated", { count: await infra.hydrateReadings(c.shardedReadings) });
+  if (c.broker instanceof OutboxEventBroker) await c.broker.replayPending();
+  return c;
 }

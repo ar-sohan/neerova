@@ -23,6 +23,8 @@ export interface AppConfig {
   primaryPlanner: string; agentMaxSteps: number;               // W11: "llm-agent" | "strategy"
   autonomyMode: string;                                        // W11: SHADOW | SUPERVISED | AUTONOMOUS
   canaryPercent: number;                                       // W13: share of ponds on the candidate planner
+  databaseUrl?: string; dbPoolMax: number;                     // W15: PostgreSQL (unset = in-memory storage)
+  redisUrl?: string; latestReadingTtlMs: number;               // W15: Redis for latest readings + shared weather cache
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -58,6 +60,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     agentMaxSteps: num(env.NEEROVA_AGENT_MAX_STEPS, 8),
     autonomyMode: env.NEEROVA_AUTONOMY ?? "AUTONOMOUS",
     canaryPercent: num(env.NEEROVA_CANARY_PERCENT, 0),
+    databaseUrl: env.DATABASE_URL || undefined,
+    dbPoolMax: num(env.NEEROVA_DB_POOL_MAX, 10),
+    redisUrl: env.REDIS_URL || undefined,
+    latestReadingTtlMs: num(env.NEEROVA_LATEST_READING_TTL_MS, 6 * 60 * 60_000),
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

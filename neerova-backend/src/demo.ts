@@ -1,5 +1,5 @@
 // Neerova demo — newest week first, then the earlier weeks' patterns, then the core scenario.
-import { buildContainer, Container } from "./composition/container";
+import { buildContainerAsync, Container } from "./composition/container";
 import { WaterReading } from "./monitoring/WaterReading";
 import { Money } from "./shared/Money";
 import { AerationPlanBuilder } from "./planning/AerationPlanBuilder";
@@ -15,6 +15,15 @@ import { RoundRobinBalancer, LeastConnectionsBalancer } from "./scaling/LoadBala
 import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
 
 const hh = (h: number) => String(h).padStart(2, "0");
+
+async function week15(c: Container): Promise<void> {
+  console.log("\n=== Weeks 14-15 — CI, own resilience code, durable storage, outbox, Docker ===");
+  console.log(`Storage this run: ${c.storage} (set DATABASE_URL and REDIS_URL, or use docker compose, for postgres+redis)`);
+  const first = await c.payments.chargeSubscription("farm_02", "2027-01", Money.of(c.config.subscriptionFee));
+  const retried = await c.payments.chargeSubscription("farm_02", "2027-01", Money.of(c.config.subscriptionFee));
+  console.log(`Idempotent subscription charge: first ${first.reference}, retry ${retried.reference} (same, never charged twice)`);
+  console.log(`Cloud-planner breaker: ${JSON.stringify(c.plannerBreaker.stats())}`);
+}
 
 async function week13(c: Container): Promise<void> {
   console.log("\n=== Weeks 12-13 — serverless and canary release ===");
@@ -153,7 +162,8 @@ async function core(c: Container): Promise<void> {
 }
 
 async function demo(): Promise<void> {
-  const c = buildContainer({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week13(c); await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  const c = await buildContainerAsync({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
+  await week15(c); await week13(c); await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await c.close();
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });

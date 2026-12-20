@@ -1,0 +1,57 @@
+# Neerova on one machine (Week 15): the API, PostgreSQL (plans, readings, ledger, payments, outbox),
+# Redis (latest readings, shared weather cache) and Mosquitto (the MQTT broker the edge box and pond
+# nodes will use in the hardware pilot).
+#
+#   cp .env.example .env          # then edit the secrets in .env
+#   docker compose up --build     # API on http://localhost:3000
+#   docker compose down           # stop (data stays in the named volumes)
+#   docker compose down -v        # stop AND delete all data
+services:
+  api:
+    build: ./neerova-backend
+    ports: ["3000:3000"]
+    env_file:
+      - path: .env
+        required: false        # works without .env; copy .env.example to .env for real secrets
+    environment:
+      DATABASE_URL: postgres://neerova:${POSTGRES_PASSWORD:-neerova}@postgres:5432/neerova
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: neerova
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neerova}
+      POSTGRES_DB: neerova
+    ports: ["5432:5432"]          # exposed so the integration tests on your laptop can reach it
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U neerova -d neerova"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports: ["1883:1883"]
+    volumes: ["./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+    profiles: ["edge"]            # only started with:  docker compose --profile edge up
+
+volumes:
+  pgdata:
+  redisdata:

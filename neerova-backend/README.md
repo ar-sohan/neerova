@@ -1,23 +1,42 @@
-# Neerova Backend — Week 14 (Continuous Integration & Our Own Resilience Code)
+# Neerova Backend — Week 15 (PostgreSQL, Redis, Transactional Outbox, Docker)
 
-`v0.14.0-week14` · branch `feature/week-14-ci-own-resilience`
+`v0.15.0-week15` · branch `feature/week-15-persistence-outbox-docker`
 
-The first of three "closing the gaps" weeks after the course. Week 14 adds the cheapest, most valuable safeguard a team can have, a CI pipeline, and replaces the resilience files that had been copied from the course's UniRide reference with code written for Neerova.
+Closing the gaps II. Neerova stops forgetting everything on restart: plans, reading history, the hash-chained ledger and payment records go to PostgreSQL; the latest readings and the weather cache are shared through Redis; plan events go through a transactional outbox; and the whole stack runs with one Docker command.
 
 ## Run it
 ```bash
+# 1. without a database (exactly as before)
+cd neerova-backend && npm install && npm test        # integration tests are skipped
+
+# 2. the full stack in Docker (from the repository root)
+cp .env.example .env
+docker compose up --build                            # API on http://localhost:3000
+curl localhost:3000/health                           # "storage": "postgres+redis"
+
+# 3. integration tests against the Docker databases
+docker compose up -d postgres redis
 cd neerova-backend
-npm install
-npm test        # 135 tests
+NEEROVA_TEST_DATABASE_URL=postgres://neerova:neerova@localhost:5432/neerova \
+NEEROVA_TEST_REDIS_URL=redis://localhost:6379 npm test
 ```
-Push any branch to GitHub and open the **Actions** tab: the `ci` workflow builds, tests, runs the planner comparison and audits dependencies.
+On Windows PowerShell set the variables first: `$env:NEEROVA_TEST_DATABASE_URL="postgres://neerova:neerova@localhost:5432/neerova"`.
 
 ## What changed
 | Topic | Where |
 |---|---|
-| **CI pipeline** | `.github/workflows/ci.yml`: `npm ci` → `npm test` → `npm run compare` → `npm audit --omit=dev --audit-level=high` |
-| **Circuit breaker (rewritten)** | `src/resilience/CircuitBreaker.ts`: one trial at a time in HALF_OPEN, `CircuitOpenError.retryInMs`, `isFailure` filter, `onStateChange` listeners, `stats()` |
-| **Retry (rewritten)** | `src/resilience/retry.ts`: capped exponential backoff, optional jitter, `shouldRetry`, `backoffDelay()` exported for testing |
-| **Breaker metrics** | `src/composition/container.ts`: the cloud-planner breaker logs and counts every state change |
-| **Cross-platform clean build** | `package.json`: `npm run build` deletes `dist/` first (works on Windows too), so deleted tests never run from stale JavaScript |
-| **Decision** | [ADR-020](../docs/adr/ADR-020-ci-gate-on-every-push-and-own-resilience-primitives.md) |
+| **SQL port + PostgreSQL adapter** | `src/persistence/SqlClient.ts`, `src/persistence/postgres/PgSqlClient.ts` (one `pg.Pool`, transactions) |
+| **Migrations** | `src/persistence/migrations.ts`: plans, readings, ledger_blocks, payments, outbox |
+| **Write queue (one transaction per tick)** | `src/persistence/SqlWriteQueue.ts` |
+| **Durable repositories** | `src/persistence/postgres/Postgres{Plan,Reading}Repository.ts`, `PostgresLedgerStore.ts`, `PostgresPaymentStore.ts` |
+| **Plan snapshots** | `AerationPlan.toSnapshot()` / `AerationPlan.restore()`, `stateFor()` in `PlanState.ts` |
+| **Ledger restore** | `HashChain` accepts stored blocks and reports new ones (`onAppend`) |
+| **Durable idempotency** | `src/payments/IdempotentPaymentGateway.ts` |
+| **Transactional outbox** | `src/messaging/Outbox.ts`, `src/persistence/postgres/PostgresOutboxStore.ts` |
+| **Redis** | `src/persistence/KeyValueStore.ts`, `src/persistence/redis/RedisKeyValueStore.ts`, `SharedLatestReadings.ts`, `src/weather/SharedWeatherCache.ts` |
+| **Unique ids** | `src/shared/UniqueIdGenerator.ts` |
+| **Async composition + graceful shutdown** | `src/composition/infrastructure.ts`, `buildContainerAsync()`, `src/main.ts` |
+| **Containers** | `neerova-backend/Dockerfile`, `docker-compose.yml`, `deploy/mosquitto/mosquitto.conf`, `.env.example` |
+| **CI** | `.github/workflows/ci.yml`: new `integration` job with PostgreSQL + Redis services, and a `docker` job |
+| **Tests** | `test/Persistence.test.ts` (12, no database), `test/Postgres.integration.test.ts` (8), `test/Redis.integration.test.ts` (1) |
+| **Decisions** | [ADR-021](../docs/adr/ADR-021-postgresql-and-redis-behind-the-existing-ports.md), [ADR-022](../docs/adr/ADR-022-transactional-outbox-for-plan-events.md), [ADR-023](../docs/adr/ADR-023-containers-for-the-api-and-its-dependencies-secrets-in-the-environment.md) |
