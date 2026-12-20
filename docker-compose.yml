@@ -16,13 +16,14 @@ services:
     environment:
       DATABASE_URL: postgres://neerova:${POSTGRES_PASSWORD:-neerova}@postgres:5432/neerova
       REDIS_URL: redis://redis:6379
+      NEEROVA_PGVECTOR: "on"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     restart: unless-stopped
 
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16   # PostgreSQL 16 with the pgvector extension (Week 16)
     environment:
       POSTGRES_USER: neerova
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neerova}

@@ -1,45 +1,40 @@
-# Neerova — Architecture (Week 15)
+# Neerova — Architecture (Week 16)
 
-## Storage by CAP class (ADR-000, now real)
-| Data | Class | Store | Adapter |
+## Ports and the adapters behind them (after Week 16)
+| Port | Default adapter (tests, demo) | Production adapter | Switched by |
 |---|---|---|---|
-| Plans and their lifecycle | CP | PostgreSQL `plans` | `PostgresPlanRepository` |
-| Decision ledger | CP | PostgreSQL `ledger_blocks` (append-only) | `PostgresLedgerStore` |
-| Subscription payments | CP | PostgreSQL `payments` (PK = idempotency key) | `PostgresPaymentStore` + `IdempotentPaymentGateway` |
-| Plan events | CP | PostgreSQL `outbox` | `PostgresOutboxStore` + `OutboxEventBroker` |
-| Reading history | CP-ish (append-only) | PostgreSQL `readings` | `PostgresReadingRepository` |
-| Latest reading per pond | AP | Redis `neerova:reading:latest:<pond>` (TTL) | `SharedLatestReadings` |
-| Tonight's weather per farm | AP | Redis `neerova:weather:<farm>` (TTL) | `SharedWeatherCache` |
+| `LlmClient` | `HeuristicLlm` | `BudgetedLlm(OpenAiCompatibleLlm)` | `NEEROVA_LLM_PROVIDER` |
+| `DocRetriever` | `SemanticRetriever` + `HashingEmbedder` + `InMemoryVectorIndex` | same with `PgVectorIndex` and/or `OpenAiCompatibleEmbedder` | `NEEROVA_ADVISOR_RETRIEVAL`, `NEEROVA_PGVECTOR`, `NEEROVA_EMBEDDING_PROVIDER` |
+| `WeatherPort` | `SimulatedWeatherApi` | `OpenWeatherMapApi` (behind TtlCache and Redis) | `OPENWEATHERMAP_API_KEY` |
+| `AlertChannel` (sms) | `SmsChannel` stand-in | `TwilioSmsChannel` (behind the Week 4 decorators) | `TWILIO_ACCOUNT_SID` |
+| identity | phone OTP | + `GoogleIdTokenVerifier` for officers | `NEEROVA_GOOGLE_CLIENT_ID` |
+| `PlanRepository`, `ReadingRepository`, ledger, payments, outbox | in memory | PostgreSQL (Week 15) | `DATABASE_URL` |
+| key-value | none | Redis (Week 15) | `REDIS_URL` |
 
-## How a plan decision becomes durable
-```
-PlanNightAerationUseCase
-  plans.save(plan) ───────────▶ memory  +  queue.enqueue(UPSERT plans)       ┐ same tick
-  events.publish(plan.approved) ▶ outbox.add(INSERT outbox) ─────────────────┘
-                                  outbox.commit() = queue.flush()
-                                     └─ BEGIN; UPSERT plans; INSERT outbox; COMMIT
-                                  deliver to subscribers (ledger, alerts, metrics, canary)
-                                     └─ ledger.record → INSERT ledger_blocks (next batch)
-                                  outbox.markDispatched → UPDATE outbox (next batch)
-HTTP 201 "APPROVED"   ◀── only after the COMMIT above
-```
-If PostgreSQL refuses the batch, `flush()` rejects, the use case fails, the client gets an error, and the batch stays at the head of the queue to be retried. If the process dies after COMMIT but before delivery, the next start replays the outbox.
+This table is the whole story of Weeks 14–16: **no use case, rule or entity learned about any of these providers.** Only adapters and the composition root changed.
 
-## Start-up sequence (`buildContainerAsync`)
-1. `connectInfrastructure`: connect PostgreSQL (one pool), run migrations, create the two write queues (plans; readings), load plans and the ledger chain; connect Redis.
-2. `buildContainer`: the same synchronous object graph as Weeks 1–14, receiving the durable adapters.
-3. Hydrate the in-memory reading store from PostgreSQL history and Redis latest values.
-4. Replay any outbox events left undispatched.
-5. Listen. On SIGTERM: stop accepting requests, flush both queues, close the pool and Redis.
-
-## Deployment view
+## The real model inside propose → verify → act
 ```
-docker compose up
- ├─ api        (neerova-backend/Dockerfile, node:22-alpine, user "node", /health check)
- ├─ postgres   (16-alpine, volume pgdata)
- ├─ redis      (7-alpine, append-only file, volume redisdata)
- └─ mosquitto  (profile "edge", for the hardware pilot; ADR-014 topics)
+ReActPlanningAgent ──prompt──▶ BudgetedLlm ──▶ OpenAiCompatibleLlm ──HTTPS──▶ provider
+      │  (≤ 8 steps; read-only tools; PlanOutputGuard)        │ daily limit     │ temperature 0, stop "\nObservation:"
+      ▼
+ResilientPlanningAgent (breaker, 90 s timeout, bulkhead) ──fails──▶ local strategy planner
+      ▼
+SafetyChecker (deterministic, pessimistic forecast) ──▶ APPROVED / REPAIRED / REJECTED ──▶ outbox ──▶ ledger
 ```
 
-## Known limitation (honest)
-Reads are served from each process's memory. One API instance plus PostgreSQL is correct and durable; **two** instances would not see each other's new plans until restart. Making the ports asynchronous so every read can go to the database is the next proposed decision; the adapters written this week are already the place where that change would happen.
+## Semantic retrieval
+```
+question ─▶ embed (256 numbers) ─▶ nearest passages by cosine similarity (≥ 0.2) ─▶ grounded answer + [sources]
+                                     └─ InMemoryVectorIndex, or PostgreSQL:  ORDER BY embedding <=> $1::vector
+```
+`HashingEmbedder` hashes each word and its 3-letter pieces (`#li`, `lim`, `imi` …) into 256 slots with a ±1 sign, then scales the vector to length 1. Words that share pieces (lime / liming, oxygen / oxygenation / oxigen) produce vectors that point in similar directions.
+
+## Officer sign-in sequence
+```
+Officer's browser ──Google sign-in──▶ Google ──ID token (RS256 JWT)──▶ browser
+browser ──POST /auth/google {idToken}──▶ AuthController ──▶ GoogleSignInService
+   GoogleIdTokenVerifier: signature with Google's JWKS key (kid), iss, aud = our client id, exp, email_verified, [hd]
+   account by googleSub, else by registered email (link once) ─▶ must be role "officer"
+◀── { token: Neerova JWT (15 min), role: "officer" }
+```

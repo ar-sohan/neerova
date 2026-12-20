@@ -14,7 +14,8 @@ flowchart LR
   N -->|SMS / voice — Twilio API| tw[[Twilio]]:::ext
   N -->|subscription charges — bKash Tokenized Checkout| bk[[bKash]]:::ext
   N -->|tonight's weather — REST| owm[[OpenWeatherMap]]:::ext
-  N -->|ReAct planning prompts — HTTPS| llm[[Hosted LLM API]]:::ext
+  N -->|ReAct planning prompts — HTTPS, OpenAI-compatible (W16)| llm[[Hosted LLM API]]:::ext
+  officer -->|"Sign in with Google" — OpenID Connect ID token (W16)| goog[[Google Identity]]:::ext
   classDef ext fill:#ddd,stroke:#999,color:#333;
 ```
 
@@ -48,8 +49,10 @@ flowchart TB
   classDef db fill:#fff3d6,stroke:#b7892e;
   classDef ext fill:#ddd,stroke:#999,color:#333;
 ```
-Today `pg` and `rd` are in-memory implementations of the same repository interfaces (DIP); swapping them
-changes only `composition/container.ts`.
+Since Week 15, `pg` and `rd` are real when `DATABASE_URL` / `REDIS_URL` are set (adapters in `src/persistence/`,
+started by `docker compose up`); without them the same ports use in-memory implementations. Only
+`composition/container.ts` and `composition/infrastructure.ts` know which. PostgreSQL also holds the
+transactional `outbox` (W15) and, with pgvector, the advisor's vectors (W16).
 
 ## 3. Level 3 — Components of the API container
 ```mermaid

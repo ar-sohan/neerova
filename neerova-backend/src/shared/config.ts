@@ -25,6 +25,13 @@ export interface AppConfig {
   canaryPercent: number;                                       // W13: share of ponds on the candidate planner
   databaseUrl?: string; dbPoolMax: number;                     // W15: PostgreSQL (unset = in-memory storage)
   redisUrl?: string; latestReadingTtlMs: number;               // W15: Redis for latest readings + shared weather cache
+  llmProvider: string; llmBaseUrl: string; llmApiKey: string;  // W16: "heuristic" | "openai-compatible"
+  llmModel: string; llmMaxCallsPerDay: number; llmTimeoutMs: number;
+  advisorRetrieval: string;                                    // W16: "semantic" | "keyword"
+  embeddingProvider: string; embeddingModel: string; embeddingDimensions: number; pgvector: boolean;
+  googleClientId?: string; googleHostedDomain?: string; officerGoogleEmails: string[];   // W16: officer sign-in
+  openWeatherMapApiKey?: string; farmLocations?: string;        // W16: real weather
+  twilio?: { accountSid: string; authToken: string; from?: string; messagingServiceSid?: string };  // W16: real SMS
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
@@ -45,7 +52,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     plannerCooldownMs: num(env.NEEROVA_PLANNER_CB_COOLDOWN_MS, 30000),
     paymentFailureThreshold: num(env.NEEROVA_PAY_CB_THRESHOLD, 3),
     paymentCooldownMs: num(env.NEEROVA_PAY_CB_COOLDOWN_MS, 10000),
-    plannerTimeoutMs: num(env.NEEROVA_PLANNER_TIMEOUT_MS, 3000),
+    // A real LLM needs several seconds per step, so its default timeout is longer (Week 16).
+    plannerTimeoutMs: num(env.NEEROVA_PLANNER_TIMEOUT_MS, (env.NEEROVA_LLM_PROVIDER ?? "heuristic") === "heuristic" ? 3000 : 90_000),
     plannerMaxConcurrent: num(env.NEEROVA_PLANNER_MAX_CONCURRENT, 10),
     paymentTimeoutMs: num(env.NEEROVA_PAY_TIMEOUT_MS, 2000),
     paymentMaxConcurrent: num(env.NEEROVA_PAY_MAX_CONCURRENT, 8),
@@ -64,6 +72,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dbPoolMax: num(env.NEEROVA_DB_POOL_MAX, 10),
     redisUrl: env.REDIS_URL || undefined,
     latestReadingTtlMs: num(env.NEEROVA_LATEST_READING_TTL_MS, 6 * 60 * 60_000),
+    llmProvider: env.NEEROVA_LLM_PROVIDER ?? "heuristic",
+    llmBaseUrl: env.NEEROVA_LLM_BASE_URL ?? "https://api.openai.com/v1",
+    llmApiKey: env.NEEROVA_LLM_API_KEY ?? "",
+    llmModel: env.NEEROVA_LLM_MODEL ?? "",
+    llmMaxCallsPerDay: num(env.NEEROVA_LLM_MAX_CALLS_PER_DAY, 2000),
+    llmTimeoutMs: num(env.NEEROVA_LLM_TIMEOUT_MS, 20_000),
+    advisorRetrieval: env.NEEROVA_ADVISOR_RETRIEVAL ?? "semantic",
+    embeddingProvider: env.NEEROVA_EMBEDDING_PROVIDER ?? "hashing",
+    embeddingModel: env.NEEROVA_EMBEDDING_MODEL ?? "",
+    embeddingDimensions: num(env.NEEROVA_EMBEDDING_DIMENSIONS, 256),
+    pgvector: (env.NEEROVA_PGVECTOR ?? "off") === "on",
+    googleClientId: env.NEEROVA_GOOGLE_CLIENT_ID || undefined,
+    googleHostedDomain: env.NEEROVA_GOOGLE_HOSTED_DOMAIN || undefined,
+    officerGoogleEmails: (env.NEEROVA_OFFICER_GOOGLE_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean),
+    openWeatherMapApiKey: env.OPENWEATHERMAP_API_KEY || undefined,
+    farmLocations: env.NEEROVA_FARM_LOCATIONS || undefined,
+    twilio: env.TWILIO_ACCOUNT_SID ? { accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN ?? "",
+      from: env.TWILIO_FROM || undefined, messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID || undefined } : undefined,
     readingShards: (env.NEEROVA_READING_SHARDS ?? "readings-a,readings-b,readings-c").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

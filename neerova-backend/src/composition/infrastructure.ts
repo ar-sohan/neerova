@@ -17,6 +17,8 @@ import { PostgresPaymentStore } from "../persistence/postgres/PostgresPaymentSto
 import { PostgresOutboxStore } from "../persistence/postgres/PostgresOutboxStore";
 import { RedisKeyValueStore } from "../persistence/redis/RedisKeyValueStore";
 import { SharedLatestReadings } from "../persistence/SharedLatestReadings";
+import { VectorIndex } from "../ai/VectorIndex";
+import { PgVectorIndex } from "../persistence/postgres/PgVectorIndex";
 
 // INFRASTRUCTURE WIRING (Week 15). The composition root's second half: the slow, asynchronous work of
 // connecting to PostgreSQL and Redis, running migrations and loading state, done ONCE before the
@@ -29,6 +31,7 @@ export interface InfrastructureAdapters {
   paymentStore?: PaymentStore;
   outbox?: OutboxStore;
   kv?: KeyValueStore;
+  vectorIndex?: VectorIndex;                             // W16: pgvector, when NEEROVA_PGVECTOR=on
   /** Wraps the in-memory reading store with the durable/shared layers. */
   wrapReadings?: (inner: ReadingRepository) => ReadingRepository;
   /** Loads stored readings back into the in-memory store after the container exists. */
@@ -55,7 +58,12 @@ export async function connectInfrastructure(config: AppConfig, clock: Clock, log
     adapters.ledgerChain = await PostgresLedgerStore.loadChain(db, planQueue, clock);
     adapters.paymentStore = new PostgresPaymentStore(db);
     adapters.outbox = new PostgresOutboxStore(db, planQueue);
-    parts.push("postgres");
+    if (config.pgvector) {
+      const index = new PgVectorIndex(db, config.embeddingDimensions);
+      await index.ensureSchema();
+      adapters.vectorIndex = index;
+    }
+    parts.push(config.pgvector ? "postgres(pgvector)" : "postgres");
   }
   if (config.redisUrl) {
     adapters.kv = await RedisKeyValueStore.connect(config.redisUrl, (err) => logger.warn("redis.error", { error: err.message }));

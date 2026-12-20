@@ -108,8 +108,18 @@ import { OutboxEventBroker } from "../messaging/Outbox";
 import { IdempotentPaymentGateway, InMemoryPaymentStore } from "../payments/IdempotentPaymentGateway";
 import { SharedWeatherCache } from "../weather/SharedWeatherCache";
 import { WeatherPort } from "../weather/WeatherPort";
+import { LlmClient } from "../ai/LlmClient";
+import { OpenAiCompatibleLlm, BudgetedLlm } from "../ai/OpenAiCompatibleLlm";
+import { Embedder, HashingEmbedder, OpenAiCompatibleEmbedder } from "../ai/Embeddings";
+import { InMemoryVectorIndex, SemanticRetriever } from "../ai/VectorIndex";
+import { DocRetriever } from "../ai/Rag";
+import { GoogleIdTokenVerifier, HttpJwksSource } from "../identity/GoogleIdTokenVerifier";
+import { GoogleSignInService } from "../accounts/GoogleSignInService";
+import { OpenWeatherMapApi, parseFarmLocations } from "../integrations/OpenWeatherMapApi";
+import { TwilioSmsChannel } from "../integrations/TwilioSmsChannel";
+import { AlertChannel } from "../alerts/AlertChannel";
 
-export const VERSION = "0.15.0-week15";
+export const VERSION = "0.16.0-week16";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
@@ -151,11 +161,13 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const oxygenFor = (pondId: string) => speciesProfileFactory(ponds.findById(pondId)?.species ?? "tilapia").createOxygenThresholds();
   const waterQuality = new WaterQualityService(readings, new ReadingValidator(), oxygenFor, logger);
   const push = new PushChannel(), sms = new SmsChannel();
+  // W16: real SMS through Twilio when TWILIO_* is set; otherwise the stand-in with an inspectable outbox.
+  const smsTransport: AlertChannel = config.twilio ? new TwilioSmsChannel(config.twilio) : sms;
   // W3 Factory Method: channels are created by kind; push/sms instances are injected so demos can inspect them.
   const alerts = new AlertDispatcher(new DefaultAlertChannelFactory({
     // W4 Decorators stack: logging(retrying(channel)); SMS also gets a Bangla heading.
     push: new LoggingChannel(new RetryingChannel(push), logger),
-    sms: new LoggingChannel(new RetryingChannel(new BanglaPrefixChannel(sms)), logger),
+    sms: new LoggingChannel(new RetryingChannel(new BanglaPrefixChannel(smsTransport)), logger),
   }), logger);
   const forecaster = new DoForecaster();
   const safety = new SafetyChecker([
@@ -172,7 +184,13 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W11 Agentic AI: the cloud hosts a ReAct agent (LLM + read-only tools + step budget + output guard),
   // with episodic memory of past nights. It only PROPOSES; the safety layer still verifies.
   const episodes = new EpisodicMemory();
-  const llmAgent = new ReActPlanningAgent(new HeuristicLlm(), (ctx) => planningTools(ctx, { forecaster, tariff, episodes,
+  // W16: a real model (any OpenAI-compatible endpoint) when NEEROVA_LLM_PROVIDER=openai-compatible, always
+  // behind a daily call budget. The agent, tools, guard, fallback and safety layer are unchanged.
+  const llm: LlmClient = config.llmProvider === "openai-compatible"
+    ? new BudgetedLlm(new OpenAiCompatibleLlm({ baseUrl: config.llmBaseUrl, apiKey: config.llmApiKey, model: config.llmModel, timeoutMs: config.llmTimeoutMs }), config.llmMaxCallsPerDay, clock)
+    : new HeuristicLlm();
+  logger.info("llm.provider", { provider: config.llmProvider, model: llm.model });
+  const llmAgent = new ReActPlanningAgent(llm, (ctx) => planningTools(ctx, { forecaster, tariff, episodes,
     minSafeDo: oxygenFor(ctx.pond.id).minSafeDoMgL, uncertainty: config.forecastUncertainty }), new PlanOutputGuard(), config.agentMaxSteps, logger);
   // W13 Canary: a candidate planner gets NEEROVA_CANARY_PERCENT of ponds (sticky); auto-rollback on safety metrics.
   const canary = new CanaryRouter({ percent: config.canaryPercent, minSamples: 10, maxExtraInterventionRate: 0.1 });
@@ -204,7 +222,10 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W9 Cache-Aside: one weather API call per farm per TTL window, however many ponds plan at dusk.
   const weatherApi = new SimulatedWeatherApi();
   // W15: a second, shared cache level in Redis, so a cluster still makes one call per farm per TTL window.
-  const weatherSource: WeatherPort = infra.kv ? new SharedWeatherCache(weatherApi, infra.kv, config.weatherTtlMs, logger) : weatherApi;
+  // W16: the real OpenWeatherMap API when OPENWEATHERMAP_API_KEY is set (farm coordinates from NEEROVA_FARM_LOCATIONS).
+  const farmLocations = parseFarmLocations(config.farmLocations);
+  const weatherOrigin: WeatherPort = config.openWeatherMapApiKey ? new OpenWeatherMapApi(config.openWeatherMapApiKey, (id) => farmLocations.get(id)) : weatherApi;
+  const weatherSource: WeatherPort = infra.kv ? new SharedWeatherCache(weatherOrigin, infra.kv, config.weatherTtlMs, logger) : weatherOrigin;
   const weather = new CachingWeatherProvider(weatherSource, new TtlCache<NightWeather>(config.weatherTtlMs, clock), metrics);
   const planNight = new PlanNightAerationUseCase(ponds, waterQuality, resilientPlanner, safety,
     new AerationPlanService(planRepo, clock, ids, logger), tariff, events, clock, logger,
@@ -224,12 +245,19 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const feeding = new FeedingPlanner(ponds, readings);
 
   // W11 Farmer advisor: Supervisor (orchestrator) -> RAG specialists, wrapped in input/output guardrails.
-  const byTopic = (t: string) => new RagPipeline(new Retriever(aquacultureKb.filter((d) => d.topic.includes(t))));
+  // W16: semantic retrieval (embeddings in one shared vector index: memory, or pgvector) unless set to "keyword".
+  const embedder: Embedder = config.embeddingProvider === "openai-compatible"
+    ? new OpenAiCompatibleEmbedder({ baseUrl: config.llmBaseUrl, apiKey: config.llmApiKey, model: config.embeddingModel, dimensions: config.embeddingDimensions })
+    : new HashingEmbedder(config.embeddingDimensions);
+  const vectorIndex = infra.vectorIndex ?? new InMemoryVectorIndex();
+  const retrieverFor = (docs: typeof aquacultureKb): DocRetriever =>
+    config.advisorRetrieval === "keyword" ? new Retriever(docs) : new SemanticRetriever(docs, embedder, vectorIndex);
+  const byTopic = (t: string) => new RagPipeline(retrieverFor(aquacultureKb.filter((d) => d.topic.includes(t))));
   const advisor: Agent = new GuardedAgent(new Supervisor([
     { agent: new AdvisorAgent("water-quality-advisor", byTopic("water")), keywords: ["oxygen", "do ", "ph", "ammonia", "gasping", "cloudy", "lime"] },
     { agent: new AdvisorAgent("feeding-advisor", byTopic("feeding")), keywords: ["feed", "ration", "eat"] },
     { agent: new AdvisorAgent("account-advisor", byTopic("billing")), keywords: ["bkash", "pay", "subscription", "bill"] },
-  ], new AdvisorAgent("general-advisor", new RagPipeline(new Retriever(aquacultureKb)))), new InputGuard(), new OutputGuard());
+  ], new AdvisorAgent("general-advisor", new RagPipeline(retrieverFor(aquacultureKb)))), new InputGuard(), new OutputGuard());
   // W10 IoT: pond nodes -> MQTT topics -> edge processor (filter, local reaction, offline buffer) -> cloud ingest.
   const mqtt = new TopicBroker();
   const ingest = new TelemetryIngest(recordReading, logger);
@@ -241,14 +269,21 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const accounts = new InMemoryAccountRepository(); seedAccounts(accounts);
   const jwt = new JwtService(config.jwtSecret, clock);
   if (config.securityEnabled && !env.NEEROVA_JWT_SECRET) logger.warn("security.dev_secret", { hint: "set NEEROVA_JWT_SECRET" });
-  const otp = new OtpService(accounts, new DefaultAlertChannelFactory({ sms }).create("sms"), jwt, clock, opts.otpGenerator);
+  const otp = new OtpService(accounts, new DefaultAlertChannelFactory({ sms: smsTransport }).create("sms"), jwt, clock, opts.otpGenerator);
+  // W16: officers may sign in with Google once NEEROVA_GOOGLE_CLIENT_ID is set; their work emails are pre-registered.
+  config.officerGoogleEmails.forEach((email, i) => {
+    if (!accounts.findByEmail(email)) accounts.save({ userId: `officer_g${i + 1}`, phone: "", name: email, role: "officer", email });
+  });
+  const googleSignIn = config.googleClientId
+    ? new GoogleSignInService(new GoogleIdTokenVerifier(new HttpJwksSource(undefined, clock), config.googleClientId, clock, { allowedHostedDomain: config.googleHostedDomain }), accounts, jwt)
+    : undefined;
   const preRouteMiddleware: RequestHandler[] = config.securityEnabled
     ? [authenticate(jwt, new ApiKeyGuard(config.edgeApiKeys)), rateLimit(new RateLimiter(config.rateLimitPerMin, config.rateLimitPerMin / 60, clock)), edgeScope()]
     : [];
   const guards = config.securityEnabled ? { farmId: farmGuard(), pondId: pondGuard(ponds), planId: planGuard(planRepo, ponds) } : {};
   logger.info("security.mode", { enabled: config.securityEnabled });
   const app = createApp({ logger, firstMiddleware: [tracing(tracer, metrics)], preRouteMiddleware, guards, controllers: {
-    auth: new AuthController(otp),
+    auth: new AuthController(otp, googleSignIn),
     ledger: new LedgerController(ledger),
     advisor: new AdvisorController(advisor, llmAgent),
     deploy: new DeployController(canary),

@@ -39,7 +39,7 @@ jobs:
     # GitHub starts these two containers next to the job and waits until they are healthy.
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16   # PostgreSQL 16 with the pgvector extension (Week 16)
         env:
           POSTGRES_USER: neerova
           POSTGRES_PASSWORD: neerova
