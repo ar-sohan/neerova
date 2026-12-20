@@ -26,10 +26,12 @@ one. Statuses used: Proposed · Accepted · Deprecated · Superseded.
 | [ADR-017](adr/ADR-017-rag-advisor-with-orchestrator-worker-routing-and-guardrails.md) | RAG advisor with orchestrator–worker routing and guardrails | Accepted | W11 |
 | [ADR-018](adr/ADR-018-serverless-only-for-bursty-stateless-jobs.md) | Serverless only for bursty, stateless jobs | Accepted | W13 |
 | [ADR-019](adr/ADR-019-metric-driven-canary-for-planner-versions-blue-green-for-the.md) | Metric-driven canary for planner versions; blue-green for the API | Accepted | W13 |
+| [ADR-020](adr/ADR-020-ci-gate-on-every-push-and-own-resilience-primitives.md) | CI gate on every push; resilience primitives written in our own style | Accepted | W14 |
 
 ## Open / proposed (next ADRs)
 | ADR | Title | Status |
 |---|---|---|
-| ADR-020 | PostgreSQL + TimescaleDB adapters for plans and reading history | Proposed |
-| ADR-021 | Extract the Planning service (first extraction per ADR-002) | Proposed |
-| ADR-022 | Embeddings + pgvector for advisor retrieval | Proposed |
+| ADR-021 | PostgreSQL + Redis behind the existing repository ports | Proposed (W15) |
+| ADR-022 | Transactional outbox for plan events | Proposed (W15) |
+| — | Extract the Planning service (first extraction per ADR-002) | Deferred: no measured need |
+| — | Embeddings + pgvector for advisor retrieval | Proposed (W16) |

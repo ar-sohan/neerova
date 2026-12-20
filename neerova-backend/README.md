@@ -1,29 +1,23 @@
-# Neerova Backend — Weeks 12–13 (Documentation, Architecture Review & Consolidation)
+# Neerova Backend — Week 14 (Continuous Integration & Our Own Resilience Code)
 
-`v0.13.0-week13` · branch `feature/week-12-13-review-deployment`
+`v0.14.0-week14` · branch `feature/week-14-ci-own-resilience`
 
-Final consolidation of the running project. Week 12 = documentation (C4 L1–L3, ADR log, project
-checkpoint); Week 13 = architecture review (mini-ATAM), serverless and zero-downtime deployment.
+The first of three "closing the gaps" weeks after the course. Week 14 adds the cheapest, most valuable safeguard a team can have, a CI pipeline, and replaces the resilience files that had been copied from the course's UniRide reference with code written for Neerova.
 
 ## Run it
 ```bash
 cd neerova-backend
 npm install
-npm test        # 126 tests
-npm run compare # simulated planner comparison used in the architecture review
-npm run demo    # every week's patterns, newest first
-npm start
-curl localhost:3000/deploy/canary
+npm test        # 135 tests
 ```
+Push any branch to GitHub and open the **Actions** tab: the `ci` workflow builds, tests, runs the planner comparison and audits dependencies.
 
-## Lecture → code / docs map
+## What changed
 | Topic | Where |
 |---|---|
-| **C4 L1–L3 as code (Mermaid)** | [`docs/C4_Model.md`](../C4_Model.md) |
-| **ADR log (Nygard format, statuses)** | [`docs/ADR_Log.md`](../ADR_Log.md), one file each in `docs/adr/` |
-| **Golden thread** (quality need → decision → pattern → ADR → component) | `docs/C4_Model.md` §4 |
-| **Architecture review (mini-ATAM)** | [`docs/Architecture_Review.md`](../Architecture_Review.md) |
-| **Serverless / FaaS** | `src/serverless/handlers.ts` — `nightlyPlanningHandler` (EventBridge, one call per farm), `alertFanoutHandler` (SQS, partial batch failures) |
-| **Canary release** | `src/deploy/CanaryRouter.ts`, `CanaryPlanningAgent.ts` — sticky by pond, automatic rollback on the safety-intervention rate; `GET/POST /deploy/canary` |
-| **Blue-green** | `ARCHITECTURE.md` deployment table (ALB target-group switch; the API is stateless) |
-| **Final presentation** | [`docs/Final_Presentation_Outline.md`](../Final_Presentation_Outline.md) |
+| **CI pipeline** | `.github/workflows/ci.yml`: `npm ci` → `npm test` → `npm run compare` → `npm audit --omit=dev --audit-level=high` |
+| **Circuit breaker (rewritten)** | `src/resilience/CircuitBreaker.ts`: one trial at a time in HALF_OPEN, `CircuitOpenError.retryInMs`, `isFailure` filter, `onStateChange` listeners, `stats()` |
+| **Retry (rewritten)** | `src/resilience/retry.ts`: capped exponential backoff, optional jitter, `shouldRetry`, `backoffDelay()` exported for testing |
+| **Breaker metrics** | `src/composition/container.ts`: the cloud-planner breaker logs and counts every state change |
+| **Cross-platform clean build** | `package.json`: `npm run build` deletes `dist/` first (works on Windows too), so deleted tests never run from stale JavaScript |
+| **Decision** | [ADR-020](../docs/adr/ADR-020-ci-gate-on-every-push-and-own-resilience-primitives.md) |
