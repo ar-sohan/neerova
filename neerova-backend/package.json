@@ -1,10 +1,11 @@
 {
   "name": "neerova-backend",
-  "version": "0.13.0-week13",
-  "description": "Neerova backend. Weeks 12-13: consolidation — serverless nightly planning handler, metric-driven canary for planner versions, full C4, ADR log and architecture review.",
+  "version": "0.14.0-week14",
+  "description": "Neerova backend. Week 14: continuous integration on every push and the resilience primitives rewritten in our own style.",
   "license": "UNLICENSED",
   "scripts": {
-    "build": "tsc",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc",
     "start": "npm run build && node dist/src/main.js",
     "test": "npm run build && node --test dist/test/*.test.js",
     "demo": "npm run build && node dist/src/demo.js",

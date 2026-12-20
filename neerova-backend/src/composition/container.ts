@@ -102,7 +102,7 @@ import { SensorPort } from "../sensors/SensorPort";
 import { LoggingChannel, RetryingChannel, BanglaPrefixChannel } from "../alerts/ChannelDecorators";
 import { NightAerationFacade } from "../app/NightAerationFacade";
 
-export const VERSION = "0.13.0-week13";
+export const VERSION = "0.14.0-week14";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
@@ -164,6 +164,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const stablePlanner = config.primaryPlanner === "strategy" ? new StrategyPlanningAgent(new CostMinimisingStrategy()) : llmAgent;
   const cloudPlanner = new RemotePlannerClient(new CanaryPlanningAgent(stablePlanner, candidate, canary));
   const plannerBreaker = new CircuitBreaker({ failureThreshold: config.plannerFailureThreshold, cooldownMs: config.plannerCooldownMs }, clock);
+  plannerBreaker.onStateChange((from, to) => { metrics.increment(`breaker.cloud-planner.${to.toLowerCase()}`); logger.warn("breaker.state", { breaker: "cloud-planner", from, to }); });
   // W8: + timeout and a bulkhead so a slow LLM cannot exhaust the workers at dusk.
   const resilientPlanner = new ResilientPlanningAgent(cloudPlanner, agent, plannerBreaker, logger,
     { timeoutMs: config.plannerTimeoutMs, bulkhead: new Bulkhead(config.plannerMaxConcurrent, "cloud-planner") });

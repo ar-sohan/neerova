@@ -1,0 +1,34 @@
+# Continuous integration (Week 14). Runs on every push and every pull request.
+# A red ✗ on GitHub means "do not merge": the build, the type check or a test failed.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: build, type-check and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: neerova-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: neerova-backend/package-lock.json
+      - name: Install exactly what package-lock.json says
+        run: npm ci
+      - name: Compile (strict TypeScript) and run every test
+        run: npm test
+      - name: Simulated planner comparison still runs
+        run: npm run compare
+      - name: Fail on known high-severity vulnerabilities in runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
