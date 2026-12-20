@@ -10,7 +10,7 @@ export class AdvisorAgent implements Agent {
     const memory = this.sessions.get(sessionId) ?? new ConversationMemory();
     this.sessions.set(sessionId, memory);
     memory.add("user", query);
-    const { answer, sources } = this.rag.answer(query);
+    const { answer, sources } = await this.rag.answer(query);
     const reply = sources.length ? `${answer} [sources: ${sources.join(", ")}]` : "I don't have guidance on that. I have forwarded your question to your extension officer.";
     memory.add("agent", reply);
     return reply;

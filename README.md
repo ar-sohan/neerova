@@ -21,7 +21,7 @@ else fails. Farmers get the plan, its electricity cost and any alerts by push, S
 ```bash
 cd neerova-backend
 npm install
-npm test          # 156 tests (9 need a database and are skipped without one)
+npm test          # 178 tests (10 need PostgreSQL/Redis/pgvector and are skipped without them) (9 need a database and are skipped without one)
 npm run demo      # walks through every week's patterns, newest first
 npm run compare   # simulated comparison of the planners (used in the architecture review)
 npm start         # API on http://localhost:3000
@@ -29,11 +29,12 @@ npm start         # API on http://localhost:3000
 Requires Node.js 20+. No database needed: storage is in-memory behind repository interfaces.
 With Docker, `cp .env.example .env && docker compose up --build` runs the API with PostgreSQL and Redis (Week 15).
 
-## API (v0.13)
+## API (v0.16)
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health`, `/metrics` | health; counters, p50/p95/p99, breaker state, safety intervention rate |
+| GET | `/health`, `/metrics`, `/metrics/prometheus` | health and storage mode; counters, p50/p95/p99, breaker state, safety intervention rate, write queues; Prometheus format (W16) |
 | POST | `/auth/otp/request`, `/auth/otp/verify` | phone OTP → 15-min JWT (when `NEEROVA_SECURITY=on`) |
+| POST | `/auth/google` | extension officers: Google ID token → 15-min JWT (W16, when `NEEROVA_GOOGLE_CLIENT_ID` is set) |
 | GET | `/farms/:farmId/ponds`, `/ponds/:pondId`, `/ponds/:pondId/feeding/ration` | farm data, species-aware feed ration |
 | POST/GET | `/ponds/:pondId/readings`, `/ponds/:pondId/readings/latest` | water readings (edge boxes use an API key) |
 | POST | `/ponds/:pondId/plans` | plan tonight: agent → safety layer → priced plan (`{"freshReading":true}` probes first) |
@@ -48,7 +49,7 @@ With Docker, `cp .env.example .env && docker compose up --build` runs the API wi
 ```
 neerova-backend/   TypeScript + Express modular monolith (src/, test/, README.md, ARCHITECTURE.md)
 docs/weeks/        WeekNN_README.md + WeekNN_ARCHITECTURE.md — what each week added and why
-docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-023)
+docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-027)
 .github/workflows/ CI: build, test, compare and audit on every push; integration tests with PostgreSQL + Redis; Docker build
 docker-compose.yml API + PostgreSQL + Redis (+ Mosquitto with --profile edge)
 deploy/            container configuration (Mosquitto)
@@ -79,3 +80,4 @@ Week 7 was the mid-term (no code).
 | 12–13 | Documentation & review: C4 L1–L3, ADR log, mini-ATAM, serverless handlers, canary by pond | `feature/week-12-13-review-deployment` | `v0.13.0-week13` | [README](docs/weeks/Week13_README.md) · [Architecture](docs/weeks/Week13_ARCHITECTURE.md) |
 | 14 | Closing the gaps I: CI on every push, circuit breaker and retry rewritten in our own style | `feature/week-14-ci-own-resilience` | `v0.14.0-week14` | [README](docs/weeks/Week14_README.md) · [Architecture](docs/weeks/Week14_ARCHITECTURE.md) |
 | 15 | Closing the gaps II: PostgreSQL + Redis adapters, transactional outbox, unique ids, Docker Compose stack, CI integration job | `feature/week-15-persistence-outbox-docker` | `v0.15.0-week15` | [README](docs/weeks/Week15_README.md) · [Architecture](docs/weeks/Week15_ARCHITECTURE.md) |
+| 16 | Closing the gaps III: real LLM adapter + budget, embedding retrieval (pgvector), Google sign-in for officers, OpenWeatherMap + Twilio adapters, Prometheus metrics | `feature/week-16-ai-identity-integrations` | `v0.16.0-week16` | [README](docs/weeks/Week16_README.md) · [Architecture](docs/weeks/Week16_ARCHITECTURE.md) |

@@ -16,6 +16,14 @@ import { Bulkhead, BulkheadFullError } from "./resilience/Bulkhead";
 
 const hh = (h: number) => String(h).padStart(2, "0");
 
+async function week16(c: Container): Promise<void> {
+  console.log("\n=== Week 16 — real-model adapter, semantic advisor, Google sign-in, real integrations ===");
+  console.log(`Planner model: ${c.llmAgent.name} (set NEEROVA_LLM_PROVIDER=openai-compatible + NEEROVA_LLM_MODEL/API_KEY for a hosted model)`);
+  console.log(`Advisor (semantic retrieval): ${await c.advisor.handle("Should I be liming acidic water?")}`);
+  console.log(`Weather source: ${c.config.openWeatherMapApiKey ? "OpenWeatherMap" : "simulator"}; SMS: ${c.config.twilio ? "Twilio" : "stand-in outbox"}; Google sign-in: ${c.config.googleClientId ? "on" : "off"}`);
+  console.log(`Prometheus metrics: ${c.metrics.toPrometheus().split("\n").filter((l) => l && !l.startsWith("#")).length} series at GET /metrics/prometheus`);
+}
+
 async function week15(c: Container): Promise<void> {
   console.log("\n=== Weeks 14-15 — CI, own resilience code, durable storage, outbox, Docker ===");
   console.log(`Storage this run: ${c.storage} (set DATABASE_URL and REDIS_URL, or use docker compose, for postgres+redis)`);
@@ -163,7 +171,7 @@ async function core(c: Container): Promise<void> {
 
 async function demo(): Promise<void> {
   const c = await buildContainerAsync({ ...process.env, NEEROVA_LOG: process.env.NEEROVA_LOG ?? "off" });
-  await week15(c); await week13(c); await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
+  await week16(c); await week15(c); await week13(c); await week11(c); await week10(c); await week9(c); await week8(c); await week6(c); await week5(c); await week4(c); week3(c); await core(c);
   await c.close();
 }
 demo().catch((err) => { console.error("Demo failed:", err instanceof Error ? err.message : err); process.exit(1); });

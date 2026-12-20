@@ -16,5 +16,26 @@ export class MetricsRegistry {
     for (const [k, v] of this.samples) latencies[k] = { count: v.length, p50: r(this.percentile(k, 50)), p95: r(this.percentile(k, 95)), p99: r(this.percentile(k, 99)) };
     return { counters, latencies };
   }
+  /**
+   * Week 16: the Prometheus text exposition format, served at GET /metrics/prometheus so a Prometheus
+   * server (or Grafana Cloud's free tier) can scrape Neerova every 15 s and draw dashboards and alerts.
+   * Counters become "<name>_total"; latency samples become a summary with p50/p95/p99 quantiles.
+   */
+  toPrometheus(prefix = "neerova"): string {
+    const name = (n: string) => `${prefix}_${n.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    const lines: string[] = [];
+    for (const [k, v] of this.counters) {
+      const n = `${name(k)}_total`;
+      lines.push(`# TYPE ${n} counter`, `${n} ${v}`);
+    }
+    for (const [k, v] of this.samples) {
+      const n = `${name(k)}_ms`;
+      lines.push(`# TYPE ${n} summary`);
+      for (const q of [50, 95, 99]) lines.push(`${n}{quantile="${q / 100}"} ${this.percentile(k, q)}`);
+      lines.push(`${n}_count ${v.length}`, `${n}_sum ${v.reduce((s, x) => s + x, 0)}`);
+    }
+    return lines.join("\n") + "\n";
+  }
 }
+
 function r(n: number): number { return Math.round(n * 100) / 100; }

@@ -77,3 +77,15 @@ The architecture meets its top two attribute goals (safety, availability) by con
 Cost-efficiency is **not yet demonstrated**: in simulation the safety layer, not the agent, is doing most
 of the optimisation. The next milestone is calibrating the twin on real ponds in SHADOW mode and running
 the agent as a canary against the cost-minimising baseline.
+
+## 10. Follow-up after the course (Weeks 14–16)
+| Risk | Status | How |
+|---|---|---|
+| R1 uncalibrated pond twin | **Open** | needs a pond and hardware (shadow-mode field trial) |
+| R2 events lost on crash | **Closed** | transactional outbox + start-up replay (ADR-022) |
+| R3 single edge box | Open | unchanged; pond-node reflex still covers the fish |
+| R4 agent costlier than heuristic + repair | **Testable** | real-model adapter with a daily budget (ADR-024); measure as a canary |
+| R5 secrets in environment variables | Reduced | `.env` never committed, `.env.example`, host secret stores (ADR-023); a managed secret store remains the production step |
+| (new) data lost on restart | **Closed** | PostgreSQL + Redis behind the ports (ADR-021) |
+| (new) two API instances do not share reads | Open | asynchronous ports proposed (ADR-021, consequences) |
+

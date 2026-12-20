@@ -20,8 +20,10 @@ export function buildRouter(c: Controllers, guards: RouteGuards = {}): Router {
   if (guards.planId) r.param("planId", guards.planId);
   r.get("/health", c.health.get);
   r.get("/metrics", c.metrics.get);
+  r.get("/metrics/prometheus", c.metrics.prometheus);
   r.post("/auth/otp/request", c.auth.request);
   r.post("/auth/otp/verify", c.auth.verify);
+  r.post("/auth/google", c.auth.google);
   r.get("/farms/:farmId/ponds", c.pond.listByFarm);
   r.get("/ponds/:pondId", c.pond.get);
   r.get("/ponds/:pondId/feeding/ration", c.pond.ration);

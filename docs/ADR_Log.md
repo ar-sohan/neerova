@@ -30,10 +30,15 @@ one. Statuses used: Proposed · Accepted · Deprecated · Superseded.
 | [ADR-021](adr/ADR-021-postgresql-and-redis-behind-the-existing-ports.md) | PostgreSQL and Redis behind the existing ports; commit-before-acknowledge write queue | Accepted | W15 |
 | [ADR-022](adr/ADR-022-transactional-outbox-for-plan-events.md) | Transactional outbox for plan events | Accepted | W15 |
 | [ADR-023](adr/ADR-023-containers-for-the-api-and-its-dependencies-secrets-in-the-environment.md) | Containers for the API and its dependencies; secrets in the environment | Accepted | W15 |
+| [ADR-024](adr/ADR-024-real-llm-behind-the-port-with-a-daily-call-budget.md) | A real LLM behind the LlmClient port, with a daily call budget | Accepted | W16 |
+| [ADR-025](adr/ADR-025-embedding-retrieval-for-the-advisor-optionally-in-pgvector.md) | Embedding retrieval for the farmer advisor, optionally stored in pgvector | Accepted | W16 |
+| [ADR-026](adr/ADR-026-google-openid-connect-sign-in-for-extension-officers.md) | Google (OpenID Connect) sign-in for extension officers | Accepted | W16 |
+| [ADR-027](adr/ADR-027-real-weather-and-sms-adapters-prometheus-metrics.md) | Real weather and SMS adapters; Prometheus metrics | Accepted | W16 |
 
 ## Open / proposed (next ADRs)
 | ADR | Title | Status |
 |---|---|---|
 | — | Asynchronous repository ports, so every read can go to PostgreSQL (true multi-instance scale-out) | Proposed |
+| — | FCM push and bKash Tokenized Checkout adapters (need a Firebase project and a bKash merchant account) | Proposed |
+| — | Edge-box runtime on Raspberry Pi with a real MQTT client (hardware pilot) | Proposed |
 | — | Extract the Planning service (first extraction per ADR-002) | Deferred: no measured need |
-| — | Real LLM adapter, embeddings + pgvector, Google sign-in for officers | Proposed (W16) |
