@@ -1,6 +1,6 @@
 {
   "name": "neerova-backend",
-  "version": "0.16.0-week16",
+  "version": "0.16.1",
   "description": "Neerova backend. Week 16: real-model adapter with a daily budget, semantic advisor retrieval with pgvector, Google sign-in for officers, OpenWeatherMap and Twilio adapters, Prometheus metrics.",
   "license": "UNLICENSED",
   "scripts": {

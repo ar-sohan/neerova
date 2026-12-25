@@ -13,7 +13,7 @@ test("Saga compensates completed steps in reverse order", async () => {
   assert.deepEqual(log, ["a", "b", "undo b", "undo a"]);
 });
 test("activation: success -> ACTIVE + edge schedule; edge offline -> plan CANCELLED, no schedule", async () => {
-  const c = buildContainer({ NEEROVA_LOG: "off" }, { now: () => new Date("2026-12-01T18:00:00Z") });
+  const c = buildContainer({ NEEROVA_LOG: "off", NEEROVA_AUTONOMY: "AUTONOMOUS" }, { now: () => new Date("2026-12-01T18:00:00Z") });
   c.waterQuality.record(reading(7));
   const ok = await c.planNight.execute({ pondId: "pond_01" });
   assert.equal((await c.activatePlan.execute(ok.plan.id)).status, "ACTIVE");

@@ -4,7 +4,7 @@ import { buildContainer, VERSION } from "../src/composition/container";
 let server: Server; let base: string;
 const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 before(async () => {
-  const { app } = buildContainer({ ...process.env, NEEROVA_LOG: "off" });
+  const { app } = buildContainer({ ...process.env, NEEROVA_LOG: "off", NEEROVA_AUTONOMY: "AUTONOMOUS" });
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => { const a = server.address(); base = `http://127.0.0.1:${typeof a === "object" && a ? a.port : 0}`; resolve(); });
   });

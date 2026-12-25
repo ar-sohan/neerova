@@ -2,7 +2,7 @@
 # Redis (latest readings, shared weather cache) and Mosquitto (the MQTT broker the edge box and pond
 # nodes will use in the hardware pilot).
 #
-#   cp .env.example .env          # then edit the secrets in .env
+#   cp .env.example .env          # then put a real NEEROVA_JWT_SECRET in .env (compose refuses to start without one)
 #   docker compose up --build     # API on http://localhost:3000
 #   docker compose down           # stop (data stays in the named volumes)
 #   docker compose down -v        # stop AND delete all data
@@ -17,6 +17,9 @@ services:
       DATABASE_URL: postgres://neerova:${POSTGRES_PASSWORD:-neerova}@postgres:5432/neerova
       REDIS_URL: redis://redis:6379
       NEEROVA_PGVECTOR: "on"
+      # Bugfix: security is on unless .env says otherwise, and there is no default login secret.
+      NEEROVA_SECURITY: ${NEEROVA_SECURITY:-on}
+      NEEROVA_JWT_SECRET: ${NEEROVA_JWT_SECRET:?set NEEROVA_JWT_SECRET in .env (see .env.example)}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -28,7 +31,7 @@ services:
       POSTGRES_USER: neerova
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neerova}
       POSTGRES_DB: neerova
-    ports: ["5432:5432"]          # exposed so the integration tests on your laptop can reach it
+    ports: ["127.0.0.1:5432:5432"]   # this machine only (bugfix): the integration tests can reach it, the network cannot
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U neerova -d neerova"]
@@ -39,7 +42,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]   # this machine only (bugfix): Redis has no password here
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -49,7 +52,7 @@ services:
 
   mosquitto:
     image: eclipse-mosquitto:2
-    ports: ["1883:1883"]
+    ports: ["127.0.0.1:1883:1883"]   # this machine only (bugfix): this broker allows anonymous clients
     volumes: ["./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
     profiles: ["edge"]            # only started with:  docker compose --profile edge up
 

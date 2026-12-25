@@ -12,6 +12,7 @@ export interface Jwk extends JsonWebKey { kid?: string; }
 export interface JwksSource { keys(forceRefresh?: boolean): Promise<Jwk[]>; }
 
 export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+const MIN_FORCED_REFRESH_MS = 60_000;
 const GOOGLE_ISSUERS = ["accounts.google.com", "https://accounts.google.com"];
 
 /** Downloads Google's public keys and caches them (Google rotates them every few days). */
@@ -20,9 +21,11 @@ export class HttpJwksSource implements JwksSource {
   private fetchedAt = 0;
   constructor(private readonly url = GOOGLE_JWKS_URL, private readonly clock: Clock = { now: () => new Date() },
     private readonly ttlMs = 6 * 60 * 60_000, private readonly fetchImpl?: FetchLike) {}
+  // Bugfix: a token with a made-up key id forced a fresh download on every request, so anyone could make
+  // the server hammer Google. A forced refresh now happens at most once a minute.
   async keys(forceRefresh = false): Promise<Jwk[]> {
-    const fresh = this.clock.now().getTime() - this.fetchedAt < this.ttlMs;
-    if (this.cached.length && fresh && !forceRefresh) return this.cached;
+    const age = this.clock.now().getTime() - this.fetchedAt;
+    if (this.cached.length && (forceRefresh ? age < MIN_FORCED_REFRESH_MS : age < this.ttlMs)) return this.cached;
     const f = this.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     const res = await f(this.url, { method: "GET", headers: {} });
     if (!res.ok) throw new Error(`could not download signing keys (HTTP ${res.status})`);

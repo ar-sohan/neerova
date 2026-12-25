@@ -1,5 +1,5 @@
 import { Express } from "express";
-import { AppConfig, loadConfig } from "../shared/config";
+import { AppConfig, loadConfig, DEV_JWT_SECRET } from "../shared/config";
 import { Clock, IdGenerator, Logger } from "../shared/types";
 import { ConsoleLogger, NullLogger } from "../shared/ConsoleLogger";
 import { SystemClock } from "../shared/SystemClock";
@@ -43,7 +43,7 @@ import { ApiKeyGuard } from "../security/ApiKeyGuard";
 import { RateLimiter } from "../security/RateLimiter";
 import { InMemoryAccountRepository, AccountRepository } from "../accounts/AccountRepository";
 import { OtpService } from "../accounts/OtpService";
-import { authenticate, rateLimit, edgeScope, farmGuard, pondGuard, planGuard } from "../http/middleware/security";
+import { authenticate, rateLimit, edgeScope, farmGuard, pondGuard, planGuard, requireRole } from "../http/middleware/security";
 import { tracing } from "../http/middleware/tracing";
 import { AuthController } from "../http/controllers/AuthController";
 import { MetricsController } from "../http/controllers/MetricsController";
@@ -119,7 +119,7 @@ import { OpenWeatherMapApi, parseFarmLocations } from "../integrations/OpenWeath
 import { TwilioSmsChannel } from "../integrations/TwilioSmsChannel";
 import { AlertChannel } from "../alerts/AlertChannel";
 
-export const VERSION = "0.16.0-week16";
+export const VERSION = "0.16.1";
 
 // COMPOSITION ROOT (Week 2). The one place that knows concrete classes. Layers only see abstractions.
 export interface Container {
@@ -159,7 +159,7 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
 
   // W3 Abstract Factory: every threshold is looked up through the pond's species profile family.
   const oxygenFor = (pondId: string) => speciesProfileFactory(ponds.findById(pondId)?.species ?? "tilapia").createOxygenThresholds();
-  const waterQuality = new WaterQualityService(readings, new ReadingValidator(), oxygenFor, logger);
+  const waterQuality = new WaterQualityService(readings, new ReadingValidator(clock, config.maxClockSkewMin), oxygenFor, logger);
   const push = new PushChannel(), sms = new SmsChannel();
   // W16: real SMS through Twilio when TWILIO_* is set; otherwise the stand-in with an inspectable outbox.
   const smsTransport: AlertChannel = config.twilio ? new TwilioSmsChannel(config.twilio) : sms;
@@ -233,7 +233,13 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   const recordReading = new RecordReadingUseCase(ponds, waterQuality, alerts);
   const facade = new NightAerationFacade(sensors, recordReading, planNight, planRepo, ponds, tariff); // W4 Facade
   // W5 Command: manual aerator overrides are undoable, audited commands.
-  const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock), ledger);
+  // Bugfix: cutting aeration while the latest oxygen reading is below the species' safe minimum is flagged.
+  const overrideRisk = (pondId: string, from: number, to: number): string | undefined => {
+    const r = readings.latest(pondId), min = oxygenFor(pondId).minSafeDoMgL;
+    return r && to < from && r.dissolvedOxygenMgL < min
+      ? `oxygen is ${r.dissolvedOxygenMgL} mg/L, below the safe ${min} mg/L for this pond; fewer aerators may kill fish` : undefined;
+  };
+  const override = new ManualOverrideUseCase(ponds, new AeratorController((id) => ponds.findById(id)?.aerators.length ?? 0), new CommandInvoker(clock), ledger, overrideRisk);
   // W15: the idempotency record lives in a durable store, so a restart can never cause a double charge.
   const payments = new PaymentService(new IdempotentPaymentGateway(new ResilientPaymentGateway(new BkashGateway(),
     new CircuitBreaker({ failureThreshold: config.paymentFailureThreshold, cooldownMs: config.paymentCooldownMs }, clock),
@@ -268,7 +274,11 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
   // W9 Zero Trust: OTP login -> 15-minute JWT for people; per-farm API keys for edge boxes.
   const accounts = new InMemoryAccountRepository(); seedAccounts(accounts);
   const jwt = new JwtService(config.jwtSecret, clock);
-  if (config.securityEnabled && !env.NEEROVA_JWT_SECRET) logger.warn("security.dev_secret", { hint: "set NEEROVA_JWT_SECRET" });
+  // Bugfix: security mode with the published placeholder secret would let anyone forge a login, so the
+  // app now refuses to start instead of only logging a warning.
+  if (config.securityEnabled && (config.jwtSecret === DEV_JWT_SECRET || /change-me/i.test(config.jwtSecret)))
+    throw new Error("NEEROVA_SECURITY=on needs a real NEEROVA_JWT_SECRET (a long random string, not the example value)");
+  if (!config.securityEnabled) logger.warn("security.disabled", { hint: "every route is open; set NEEROVA_SECURITY=on before going public" });
   const otp = new OtpService(accounts, new DefaultAlertChannelFactory({ sms: smsTransport }).create("sms"), jwt, clock, opts.otpGenerator);
   // W16: officers may sign in with Google once NEEROVA_GOOGLE_CLIENT_ID is set; their work emails are pre-registered.
   config.officerGoogleEmails.forEach((email, i) => {
@@ -278,9 +288,10 @@ export function buildContainer(env: NodeJS.ProcessEnv = process.env, clock: Cloc
     ? new GoogleSignInService(new GoogleIdTokenVerifier(new HttpJwksSource(undefined, clock), config.googleClientId, clock, { allowedHostedDomain: config.googleHostedDomain }), accounts, jwt)
     : undefined;
   const preRouteMiddleware: RequestHandler[] = config.securityEnabled
-    ? [authenticate(jwt, new ApiKeyGuard(config.edgeApiKeys)), rateLimit(new RateLimiter(config.rateLimitPerMin, config.rateLimitPerMin / 60, clock)), edgeScope()]
+    ? [authenticate(jwt, new ApiKeyGuard(config.edgeApiKeys), config.metricsToken), rateLimit(new RateLimiter(config.rateLimitPerMin, config.rateLimitPerMin / 60, clock)), edgeScope()]
     : [];
-  const guards = config.securityEnabled ? { farmId: farmGuard(), pondId: pondGuard(ponds), planId: planGuard(planRepo, ponds) } : {};
+  const guards = config.securityEnabled ? { farmId: farmGuard(), pondId: pondGuard(ponds), planId: planGuard(planRepo, ponds),
+    officerOnly: requireRole("officer"), metricsReaders: requireRole("officer", "metrics") } : {};
   logger.info("security.mode", { enabled: config.securityEnabled });
   const app = createApp({ logger, firstMiddleware: [tracing(tracer, metrics)], preRouteMiddleware, guards, controllers: {
     auth: new AuthController(otp, googleSignIn),

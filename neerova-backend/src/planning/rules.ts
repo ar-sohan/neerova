@@ -18,12 +18,14 @@ export class AeratorCapacityRule implements SafetyRule {
 
 // If the latest reading is stale or implausible the forecast cannot be trusted, so the only safe
 // plan is the fail-safe default: every aerator on, all night.
+const FUTURE_TOLERANCE_MIN = 5;
 export class SensorHealthRule implements SafetyRule {
   readonly name = "sensor-health";
   constructor(private readonly maxAgeMin: number, private readonly validator = new ReadingValidator()) {}
   evaluate(slots: AerationSlot[], ctx: PlanningContext): RuleResult {
     const ageMin = (ctx.now.getTime() - ctx.reading.takenAt.getTime()) / 60000;
-    const healthy = ageMin <= this.maxAgeMin && this.validator.isPlausible(ctx.reading);
+    // Bugfix: a reading from the future (negative age) is not trusted either.
+    const healthy = ageMin >= -FUTURE_TOLERANCE_MIN && ageMin <= this.maxAgeMin && this.validator.isPlausible(ctx.reading);
     const max = ctx.pond.aerators.length;
     if (healthy || slots.every((s) => s.aeratorsOn === max)) return { ok: true };
     return { ok: false, reason: `sensor data not trustworthy (age ${Math.round(ageMin)} min) — fail-safe: all aerators on`,

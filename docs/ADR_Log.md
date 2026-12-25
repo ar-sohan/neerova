@@ -34,6 +34,7 @@ one. Statuses used: Proposed · Accepted · Deprecated · Superseded.
 | [ADR-025](adr/ADR-025-embedding-retrieval-for-the-advisor-optionally-in-pgvector.md) | Embedding retrieval for the farmer advisor, optionally stored in pgvector | Accepted | W16 |
 | [ADR-026](adr/ADR-026-google-openid-connect-sign-in-for-extension-officers.md) | Google (OpenID Connect) sign-in for extension officers | Accepted | W16 |
 | [ADR-027](adr/ADR-027-real-weather-and-sms-adapters-prometheus-metrics.md) | Real weather and SMS adapters; Prometheus metrics | Accepted | W16 |
+| [ADR-028](adr/ADR-028-review-hardening-roles-safe-defaults-trusted-readings.md) | Review hardening: role checks, safe defaults, trusted readings | Accepted | bug fix |
 
 ## Open / proposed (next ADRs)
 | ADR | Title | Status |

@@ -20,8 +20,9 @@ export class JwtService {
     if (!head || !body || !sig) throw new InvalidTokenError("malformed token");
     const expected = Buffer.from(this.mac(`${head}.${body}`)), given = Buffer.from(sig);
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new InvalidTokenError("bad signature");
-    const claims = JSON.parse(Buffer.from(body, "base64url").toString()) as Principal & { exp: number };
-    if (claims.exp * 1000 <= this.clock.now().getTime()) throw new InvalidTokenError("token expired");
+    let claims: Principal & { exp?: unknown };
+    try { claims = JSON.parse(Buffer.from(body, "base64url").toString()); } catch { throw new InvalidTokenError("unreadable token"); }
+    if (typeof claims.exp !== "number" || claims.exp * 1000 <= this.clock.now().getTime()) throw new InvalidTokenError("token expired");
     return { sub: claims.sub, role: claims.role, farmId: claims.farmId };
   }
   private mac(data: string): string { return createHmac("sha256", this.secret).update(data).digest("base64url"); }

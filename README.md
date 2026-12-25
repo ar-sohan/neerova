@@ -21,7 +21,7 @@ else fails. Farmers get the plan, its electricity cost and any alerts by push, S
 ```bash
 cd neerova-backend
 npm install
-npm test          # 178 tests (10 need PostgreSQL/Redis/pgvector and are skipped without them) (9 need a database and are skipped without one)
+npm test          # 196 tests (10 need PostgreSQL/Redis/pgvector and are skipped without them)
 npm run demo      # walks through every week's patterns, newest first
 npm run compare   # simulated comparison of the planners (used in the architecture review)
 npm start         # API on http://localhost:3000
@@ -40,7 +40,8 @@ With Docker, `cp .env.example .env && docker compose up --build` runs the API wi
 | POST | `/ponds/:pondId/plans` | plan tonight: agent → safety layer → priced plan (`{"freshReading":true}` probes first) |
 | GET | `/plans/:planId`, `/plans/:planId/cost-breakdown` | plan and its Composite cost tree |
 | POST | `/plans/:planId/confirm`, `/plans/:planId/activate` | farmer confirmation (SUPERVISED) and activation saga |
-| GET/POST | `/ponds/:pondId/aerators`, `/actuation/undo`, `/actuation/audit` | manual override as undoable commands |
+| GET/POST | `/ponds/:pondId/aerators`, `/ponds/:pondId/aerators/undo`, `/ponds/:pondId/aerators/audit` | manual override as undoable commands (a warning comes back if it cuts aeration at low oxygen) |
+| POST/GET | `/actuation/undo`, `/actuation/audit` | officers only: undo and audit across every farm |
 | GET | `/ledger/verify`, `/ponds/:pondId/decisions` | hash-chained decision log |
 | POST | `/advisor` · GET `/agent/trace` | RAG farmer advisor; last ReAct planning transcript |
 | GET/POST | `/deploy/canary` | canary share for a new planner version |
@@ -49,7 +50,7 @@ With Docker, `cp .env.example .env && docker compose up --build` runs the API wi
 ```
 neerova-backend/   TypeScript + Express modular monolith (src/, test/, README.md, ARCHITECTURE.md)
 docs/weeks/        WeekNN_README.md + WeekNN_ARCHITECTURE.md — what each week added and why
-docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-027)
+docs/adr/          one file per Architecture Decision Record (ADR-000 … ADR-028)
 .github/workflows/ CI: build, test, compare and audit on every push; integration tests with PostgreSQL + Redis; Docker build
 docker-compose.yml API + PostgreSQL + Redis (+ Mosquitto with --profile edge)
 deploy/            container configuration (Mosquitto)
@@ -81,3 +82,4 @@ Week 7 was the mid-term (no code).
 | 14 | Closing the gaps I: CI on every push, circuit breaker and retry rewritten in our own style | `feature/week-14-ci-own-resilience` | `v0.14.0-week14` | [README](docs/weeks/Week14_README.md) · [Architecture](docs/weeks/Week14_ARCHITECTURE.md) |
 | 15 | Closing the gaps II: PostgreSQL + Redis adapters, transactional outbox, unique ids, Docker Compose stack, CI integration job | `feature/week-15-persistence-outbox-docker` | `v0.15.0-week15` | [README](docs/weeks/Week15_README.md) · [Architecture](docs/weeks/Week15_ARCHITECTURE.md) |
 | 16 | Closing the gaps III: real LLM adapter + budget, embedding retrieval (pgvector), Google sign-in for officers, OpenWeatherMap + Twilio adapters, Prometheus metrics | `feature/week-16-ai-identity-integrations` | `v0.16.0-week16` | [README](docs/weeks/Week16_README.md) · [Architecture](docs/weeks/Week16_ARCHITECTURE.md) |
+| fix | Review hardening: role checks on farm-wide routes, safe defaults (SUPERVISED, blank settings, no placeholder secret), future readings refused, override warnings, OTP abuse limits, local-only compose ports ([ADR-028](docs/adr/ADR-028-review-hardening-roles-safe-defaults-trusted-readings.md)) | `bugfix/review-hardening` | `v0.16.1` | — |
