@@ -13,7 +13,7 @@ import { Money } from "../src/shared/Money";
 const url = process.env.NEEROVA_TEST_DATABASE_URL;
 const redisUrl = process.env.NEEROVA_TEST_REDIS_URL;
 const skip = url ? false : "set NEEROVA_TEST_DATABASE_URL to run PostgreSQL integration tests";
-const env = () => ({ ...process.env, NEEROVA_LOG: "off", DATABASE_URL: url, REDIS_URL: redisUrl ?? "" });
+const env = () => ({ ...process.env, NEEROVA_LOG: "off", NEEROVA_AUTONOMY: "AUTONOMOUS", DATABASE_URL: url, REDIS_URL: redisUrl ?? "" });
 let db: PgSqlClient;
 
 before(async () => {

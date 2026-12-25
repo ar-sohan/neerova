@@ -14,6 +14,7 @@ jobs:
   test:
     name: build, type-check and test
     runs-on: ubuntu-latest
+    timeout-minutes: 15        # a hung test fails the job instead of running for hours
     defaults:
       run:
         working-directory: neerova-backend
@@ -36,6 +37,7 @@ jobs:
   integration:
     name: integration tests against real PostgreSQL and Redis
     runs-on: ubuntu-latest
+    timeout-minutes: 15        # a hung test fails the job instead of running for hours
     # GitHub starts these two containers next to the job and waits until they are healthy.
     services:
       postgres:
@@ -74,6 +76,7 @@ jobs:
   docker:
     name: the API image builds
     runs-on: ubuntu-latest
+    timeout-minutes: 15        # a hung test fails the job instead of running for hours
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t neerova-api ./neerova-backend
